@@ -17,6 +17,7 @@ images/
 # Go
 bin/
 coverage.out
+*.exe
 
 # Node / Electron
 node_modules/
