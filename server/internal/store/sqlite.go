@@ -1,0 +1,698 @@
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"sort"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+
+	"clouddesktop/server/internal/auth"
+)
+
+type SQLiteStore struct {
+	db *sql.DB
+}
+
+func OpenSQLite(path string) (*SQLiteStore, error) {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	store := &SQLiteStore{db: db}
+	if err := store.migrate(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := store.ensureDefaultAdmin(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return store, nil
+}
+
+func (s *SQLiteStore) Close() error {
+	return s.db.Close()
+}
+
+func (s *SQLiteStore) migrate() error {
+	_, err := s.db.Exec(`
+CREATE TABLE IF NOT EXISTS admin_users (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	username TEXT NOT NULL UNIQUE,
+	password_hash TEXT NOT NULL,
+	created_at TEXT NOT NULL,
+	last_login_at TEXT
+);
+CREATE TABLE IF NOT EXISTS terminals (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL,
+	mac TEXT NOT NULL UNIQUE,
+	ip TEXT NOT NULL DEFAULT '',
+	hostname TEXT NOT NULL DEFAULT '',
+	boot_mode TEXT NOT NULL DEFAULT '',
+	agent_mode TEXT NOT NULL DEFAULT '',
+	cpu TEXT NOT NULL DEFAULT '',
+	memory INTEGER NOT NULL DEFAULT 0,
+	disk_size INTEGER NOT NULL DEFAULT 0,
+	current_template_id INTEGER,
+	current_image_version_id INTEGER,
+	status TEXT NOT NULL,
+	token TEXT NOT NULL UNIQUE,
+	last_seen_at TEXT NOT NULL,
+	created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS images (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL,
+	os_type TEXT NOT NULL,
+	description TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS image_versions (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	image_id INTEGER NOT NULL,
+	version TEXT NOT NULL,
+	format TEXT NOT NULL,
+	file_path TEXT NOT NULL DEFAULT '',
+	virtual_size INTEGER NOT NULL DEFAULT 0,
+	actual_size INTEGER NOT NULL DEFAULT 0,
+	sha256 TEXT NOT NULL DEFAULT '',
+	boot_modes TEXT NOT NULL DEFAULT '',
+	partition_table TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL,
+	created_from_terminal_id INTEGER,
+	created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS system_templates (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL,
+	os_type TEXT NOT NULL,
+	image_version_id INTEGER NOT NULL,
+	required_boot_mode TEXT NOT NULL DEFAULT '',
+	min_memory INTEGER NOT NULL DEFAULT 0,
+	min_disk INTEGER NOT NULL DEFAULT 0,
+	requires_tpm INTEGER NOT NULL DEFAULT 0,
+	requires_secure_boot INTEGER NOT NULL DEFAULT 0,
+	description TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tasks (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	type TEXT NOT NULL,
+	status TEXT NOT NULL,
+	target_scope TEXT NOT NULL,
+	payload_json TEXT NOT NULL DEFAULT '{}',
+	created_by TEXT NOT NULL DEFAULT 'admin',
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS task_targets (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	task_id INTEGER NOT NULL,
+	terminal_id INTEGER NOT NULL,
+	type TEXT NOT NULL,
+	status TEXT NOT NULL,
+	progress INTEGER NOT NULL DEFAULT 0,
+	stage TEXT NOT NULL DEFAULT '',
+	error_code TEXT NOT NULL DEFAULT '',
+	error_message TEXT NOT NULL DEFAULT '',
+	payload_json TEXT NOT NULL DEFAULT '{}',
+	updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+	key TEXT PRIMARY KEY,
+	value TEXT NOT NULL
+);
+`)
+	if err != nil {
+		return err
+	}
+
+	defaults := map[string]string{
+		"listen_addr":          ":8080",
+		"image_repository":     "data/images",
+		"pxe_root":             "data/pxe",
+		"download_concurrency": "8",
+	}
+	for key, value := range defaults {
+		if _, err := s.db.Exec(`INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)`, key, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *SQLiteStore) ensureDefaultAdmin() error {
+	var count int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM admin_users`).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+	hash, err := auth.HashPassword("admin123")
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(
+		`INSERT INTO admin_users(username, password_hash, created_at) VALUES(?, ?, ?)`,
+		"admin",
+		hash,
+		nowText(),
+	)
+	return err
+}
+
+func (s *SQLiteStore) FindAdminByUsername(username string) (AdminUser, bool) {
+	row := s.db.QueryRow(`SELECT id, username, password_hash, created_at, last_login_at FROM admin_users WHERE username = ?`, username)
+	admin, err := scanAdmin(row)
+	return admin, err == nil
+}
+
+func (s *SQLiteStore) ListTerminals() []Terminal {
+	rows, err := s.db.Query(`SELECT id, name, mac, ip, hostname, boot_mode, agent_mode, cpu, memory, disk_size, current_template_id, current_image_version_id, status, token, last_seen_at, created_at FROM terminals ORDER BY id`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var result []Terminal
+	for rows.Next() {
+		terminal, err := scanTerminal(rows)
+		if err == nil {
+			result = append(result, terminal)
+		}
+	}
+	return result
+}
+
+func (s *SQLiteStore) GetTerminal(id int64) (Terminal, bool) {
+	row := s.db.QueryRow(`SELECT id, name, mac, ip, hostname, boot_mode, agent_mode, cpu, memory, disk_size, current_template_id, current_image_version_id, status, token, last_seen_at, created_at FROM terminals WHERE id = ?`, id)
+	terminal, err := scanTerminal(row)
+	return terminal, err == nil
+}
+
+func (s *SQLiteStore) RegisterTerminal(input RegisterTerminalInput) (Terminal, error) {
+	if strings.TrimSpace(input.MAC) == "" {
+		return Terminal{}, errors.New("mac is required")
+	}
+	status := statusForAgent(input.AgentMode)
+	now := nowText()
+	row := s.db.QueryRow(`SELECT id, token FROM terminals WHERE lower(mac) = lower(?)`, input.MAC)
+	var existingID int64
+	var token string
+	switch err := row.Scan(&existingID, &token); {
+	case err == nil:
+		_, err = s.db.Exec(`UPDATE terminals SET name = ?, ip = ?, hostname = ?, boot_mode = ?, agent_mode = ?, cpu = ?, memory = ?, disk_size = ?, status = ?, last_seen_at = ? WHERE id = ?`,
+			fallback(input.Name, input.Hostname, input.MAC),
+			input.IP,
+			input.Hostname,
+			input.BootMode,
+			input.AgentMode,
+			input.CPU,
+			input.Memory,
+			input.DiskSize,
+			status,
+			now,
+			existingID,
+		)
+		if err != nil {
+			return Terminal{}, err
+		}
+		terminal, _ := s.GetTerminal(existingID)
+		return terminal, nil
+	case errors.Is(err, sql.ErrNoRows):
+	default:
+		return Terminal{}, err
+	}
+
+	token = randomToken()
+	res, err := s.db.Exec(`INSERT INTO terminals(name, mac, ip, hostname, boot_mode, agent_mode, cpu, memory, disk_size, status, token, last_seen_at, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		fallback(input.Name, input.Hostname, input.MAC),
+		input.MAC,
+		input.IP,
+		input.Hostname,
+		input.BootMode,
+		input.AgentMode,
+		input.CPU,
+		input.Memory,
+		input.DiskSize,
+		status,
+		token,
+		now,
+		now,
+	)
+	if err != nil {
+		return Terminal{}, err
+	}
+	id, _ := res.LastInsertId()
+	terminal, _ := s.GetTerminal(id)
+	return terminal, nil
+}
+
+func (s *SQLiteStore) FindTerminalByToken(token string) (Terminal, bool) {
+	row := s.db.QueryRow(`SELECT id, name, mac, ip, hostname, boot_mode, agent_mode, cpu, memory, disk_size, current_template_id, current_image_version_id, status, token, last_seen_at, created_at FROM terminals WHERE token = ?`, token)
+	terminal, err := scanTerminal(row)
+	return terminal, err == nil
+}
+
+func (s *SQLiteStore) UpdateHeartbeat(token string, input HeartbeatInput) (Terminal, error) {
+	terminal, ok := s.FindTerminalByToken(token)
+	if !ok {
+		return Terminal{}, errors.New("terminal token not found")
+	}
+	status := fallback(input.Status, terminal.Status)
+	ip := fallback(input.IP, terminal.IP)
+	if _, err := s.db.Exec(`UPDATE terminals SET status = ?, ip = ?, last_seen_at = ? WHERE token = ?`, status, ip, nowText(), token); err != nil {
+		return Terminal{}, err
+	}
+	updated, _ := s.FindTerminalByToken(token)
+	return updated, nil
+}
+
+func (s *SQLiteStore) CreateTask(taskType string, terminalIDs []int64, payload map[string]any) (int64, error) {
+	if len(terminalIDs) == 0 {
+		return 0, errors.New("at least one terminal is required")
+	}
+	payloadBytes, _ := json.Marshal(payload)
+	payloadText := string(payloadBytes)
+	now := nowText()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`INSERT INTO tasks(type, status, target_scope, payload_json, created_by, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?)`,
+		taskType, "pending", "selected", payloadText, "admin", now, now)
+	if err != nil {
+		return 0, err
+	}
+	taskID, _ := res.LastInsertId()
+	for _, terminalID := range terminalIDs {
+		if _, err := tx.Exec(`INSERT INTO task_targets(task_id, terminal_id, type, status, progress, payload_json, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?)`,
+			taskID, terminalID, taskType, "pending", 0, payloadText, now); err != nil {
+			return 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return taskID, nil
+}
+
+func (s *SQLiteStore) ListTasks() []TaskTarget {
+	rows, err := s.db.Query(`SELECT id, task_id, terminal_id, type, status, progress, stage, error_code, error_message, payload_json, updated_at FROM task_targets ORDER BY id`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var result []TaskTarget
+	for rows.Next() {
+		target, err := scanTaskTarget(rows)
+		if err == nil {
+			result = append(result, target)
+		}
+	}
+	return result
+}
+
+func (s *SQLiteStore) ListTasksForToken(token string) ([]TaskTarget, error) {
+	terminal, ok := s.FindTerminalByToken(token)
+	if !ok {
+		return nil, errors.New("terminal token not found")
+	}
+	now := nowText()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	rows, err := tx.Query(`SELECT id, task_id, terminal_id, type, status, progress, stage, error_code, error_message, payload_json, updated_at FROM task_targets WHERE terminal_id = ? AND status IN ('pending', 'retrying') ORDER BY id`, terminal.ID)
+	if err != nil {
+		return nil, err
+	}
+	var result []TaskTarget
+	for rows.Next() {
+		target, err := scanTaskTarget(rows)
+		if err == nil {
+			target.Status = "claimed"
+			target.UpdatedAt = parseTime(now)
+			result = append(result, target)
+		}
+	}
+	rows.Close()
+	for _, target := range result {
+		if _, err := tx.Exec(`UPDATE task_targets SET status = ?, updated_at = ? WHERE id = ?`, "claimed", now, target.ID); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (s *SQLiteStore) UpdateTaskProgress(token string, taskID int64, input TaskProgressInput) error {
+	terminal, ok := s.FindTerminalByToken(token)
+	if !ok {
+		return errors.New("terminal token not found")
+	}
+	status := input.Status
+	if status == "" {
+		status = "running"
+	}
+	res, err := s.db.Exec(`UPDATE task_targets SET status = ?, progress = ?, stage = ?, error_code = ?, error_message = ?, updated_at = ? WHERE task_id = ? AND terminal_id = ?`,
+		status,
+		input.Progress,
+		input.Stage,
+		input.ErrorCode,
+		fallback(input.ErrorMessage, input.Message),
+		nowText(),
+		taskID,
+		terminal.ID,
+	)
+	if err != nil {
+		return err
+	}
+	affected, _ := res.RowsAffected()
+	if affected == 0 {
+		return errors.New("task target not found")
+	}
+	return nil
+}
+
+func (s *SQLiteStore) ListImages() []Image {
+	rows, err := s.db.Query(`SELECT id, name, os_type, description, created_at FROM images ORDER BY id`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var result []Image
+	for rows.Next() {
+		var image Image
+		var createdAt string
+		if err := rows.Scan(&image.ID, &image.Name, &image.OSType, &image.Description, &createdAt); err == nil {
+			image.CreatedAt = parseTime(createdAt)
+			result = append(result, image)
+		}
+	}
+	return result
+}
+
+func (s *SQLiteStore) CreateImage(input CreateImageInput) (Image, error) {
+	now := nowText()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Image{}, err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`INSERT INTO images(name, os_type, description, created_at) VALUES(?, ?, ?, ?)`, input.Name, input.OSType, input.Description, now)
+	if err != nil {
+		return Image{}, err
+	}
+	imageID, _ := res.LastInsertId()
+	if _, err := tx.Exec(`INSERT INTO image_versions(image_id, version, format, file_path, virtual_size, actual_size, sha256, boot_modes, partition_table, status, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		imageID,
+		fallback(input.Version, "v1"),
+		fallback(input.Format, "qcow2"),
+		input.FilePath,
+		input.VirtualSize,
+		input.ActualSize,
+		input.SHA256,
+		input.BootModes,
+		input.PartitionTable,
+		"draft",
+		now,
+	); err != nil {
+		return Image{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Image{}, err
+	}
+	return Image{ID: imageID, Name: input.Name, OSType: input.OSType, Description: input.Description, CreatedAt: parseTime(now)}, nil
+}
+
+func (s *SQLiteStore) PublishImage(id int64) (Image, error) {
+	image := Image{}
+	var createdAt string
+	if err := s.db.QueryRow(`SELECT id, name, os_type, description, created_at FROM images WHERE id = ?`, id).
+		Scan(&image.ID, &image.Name, &image.OSType, &image.Description, &createdAt); err != nil {
+		return Image{}, errors.New("image not found")
+	}
+	image.CreatedAt = parseTime(createdAt)
+	if _, err := s.db.Exec(`UPDATE image_versions SET status = 'published' WHERE image_id = ?`, id); err != nil {
+		return Image{}, err
+	}
+	return image, nil
+}
+
+func (s *SQLiteStore) ListImageVersions() []ImageVersion {
+	rows, err := s.db.Query(`SELECT id, image_id, version, format, file_path, virtual_size, actual_size, sha256, boot_modes, partition_table, status, created_from_terminal_id, created_at FROM image_versions ORDER BY id`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var result []ImageVersion
+	for rows.Next() {
+		version, err := scanImageVersion(rows)
+		if err == nil {
+			result = append(result, version)
+		}
+	}
+	return result
+}
+
+func (s *SQLiteStore) ListSystemTemplates() []SystemTemplate {
+	rows, err := s.db.Query(`SELECT id, name, os_type, image_version_id, required_boot_mode, min_memory, min_disk, requires_tpm, requires_secure_boot, description, created_at FROM system_templates ORDER BY id`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var result []SystemTemplate
+	for rows.Next() {
+		template, err := scanSystemTemplate(rows)
+		if err == nil {
+			result = append(result, template)
+		}
+	}
+	return result
+}
+
+func (s *SQLiteStore) CreateSystemTemplate(input CreateSystemTemplateInput) (SystemTemplate, error) {
+	now := nowText()
+	res, err := s.db.Exec(`INSERT INTO system_templates(name, os_type, image_version_id, required_boot_mode, min_memory, min_disk, requires_tpm, requires_secure_boot, description, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		input.Name,
+		input.OSType,
+		input.ImageVersionID,
+		input.RequiredBootMode,
+		input.MinMemory,
+		input.MinDisk,
+		boolInt(input.RequiresTPM),
+		boolInt(input.RequiresSecureBoot),
+		input.Description,
+		now,
+	)
+	if err != nil {
+		return SystemTemplate{}, err
+	}
+	id, _ := res.LastInsertId()
+	template, _ := s.GetSystemTemplate(id)
+	return template, nil
+}
+
+func (s *SQLiteStore) GetSystemTemplate(id int64) (SystemTemplate, bool) {
+	row := s.db.QueryRow(`SELECT id, name, os_type, image_version_id, required_boot_mode, min_memory, min_disk, requires_tpm, requires_secure_boot, description, created_at FROM system_templates WHERE id = ?`, id)
+	template, err := scanSystemTemplate(row)
+	return template, err == nil
+}
+
+func (s *SQLiteStore) Dashboard() Dashboard {
+	var dashboard Dashboard
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM terminals WHERE status IN ('online_guest', 'online_cloudos')`).Scan(&dashboard.OnlineTerminals)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM task_targets WHERE status IN ('pending', 'claimed', 'running')`).Scan(&dashboard.RunningTasks)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM task_targets WHERE status = 'failed'`).Scan(&dashboard.FailedTasks)
+	_ = s.db.QueryRow(`SELECT COUNT(*) FROM images`).Scan(&dashboard.ImageCount)
+	return dashboard
+}
+
+func (s *SQLiteStore) Settings() map[string]string {
+	rows, err := s.db.Query(`SELECT key, value FROM settings ORDER BY key`)
+	if err != nil {
+		return map[string]string{}
+	}
+	defer rows.Close()
+	result := map[string]string{}
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err == nil {
+			result[key] = value
+		}
+	}
+	return result
+}
+
+func (s *SQLiteStore) UpdateSettings(values map[string]string) {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		_, _ = s.db.Exec(`INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, values[key])
+	}
+}
+
+type scanner interface {
+	Scan(dest ...any) error
+}
+
+func scanAdmin(row scanner) (AdminUser, error) {
+	var admin AdminUser
+	var createdAt string
+	var lastLogin sql.NullString
+	if err := row.Scan(&admin.ID, &admin.Username, &admin.PasswordHash, &createdAt, &lastLogin); err != nil {
+		return AdminUser{}, err
+	}
+	admin.CreatedAt = parseTime(createdAt)
+	if lastLogin.Valid {
+		t := parseTime(lastLogin.String)
+		admin.LastLoginAt = &t
+	}
+	return admin, nil
+}
+
+func scanTerminal(row scanner) (Terminal, error) {
+	var terminal Terminal
+	var currentTemplateID, currentImageVersionID sql.NullInt64
+	var lastSeenAt, createdAt string
+	if err := row.Scan(
+		&terminal.ID,
+		&terminal.Name,
+		&terminal.MAC,
+		&terminal.IP,
+		&terminal.Hostname,
+		&terminal.BootMode,
+		&terminal.AgentMode,
+		&terminal.CPU,
+		&terminal.Memory,
+		&terminal.DiskSize,
+		&currentTemplateID,
+		&currentImageVersionID,
+		&terminal.Status,
+		&terminal.Token,
+		&lastSeenAt,
+		&createdAt,
+	); err != nil {
+		return Terminal{}, err
+	}
+	if currentTemplateID.Valid {
+		terminal.CurrentTemplateID = &currentTemplateID.Int64
+	}
+	if currentImageVersionID.Valid {
+		terminal.CurrentImageVersionID = &currentImageVersionID.Int64
+	}
+	terminal.LastSeenAt = parseTime(lastSeenAt)
+	terminal.CreatedAt = parseTime(createdAt)
+	return terminal, nil
+}
+
+func scanTaskTarget(row scanner) (TaskTarget, error) {
+	var target TaskTarget
+	var updatedAt string
+	if err := row.Scan(
+		&target.ID,
+		&target.TaskID,
+		&target.TerminalID,
+		&target.Type,
+		&target.Status,
+		&target.Progress,
+		&target.Stage,
+		&target.ErrorCode,
+		&target.ErrorMessage,
+		&target.PayloadJSON,
+		&updatedAt,
+	); err != nil {
+		return TaskTarget{}, err
+	}
+	target.UpdatedAt = parseTime(updatedAt)
+	return target, nil
+}
+
+func scanImageVersion(row scanner) (ImageVersion, error) {
+	var version ImageVersion
+	var createdFrom sql.NullInt64
+	var createdAt string
+	if err := row.Scan(
+		&version.ID,
+		&version.ImageID,
+		&version.Version,
+		&version.Format,
+		&version.FilePath,
+		&version.VirtualSize,
+		&version.ActualSize,
+		&version.SHA256,
+		&version.BootModes,
+		&version.PartitionTable,
+		&version.Status,
+		&createdFrom,
+		&createdAt,
+	); err != nil {
+		return ImageVersion{}, err
+	}
+	if createdFrom.Valid {
+		version.CreatedFromTerminalID = &createdFrom.Int64
+	}
+	version.CreatedAt = parseTime(createdAt)
+	return version, nil
+}
+
+func scanSystemTemplate(row scanner) (SystemTemplate, error) {
+	var template SystemTemplate
+	var requiresTPM, requiresSecureBoot int
+	var createdAt string
+	if err := row.Scan(
+		&template.ID,
+		&template.Name,
+		&template.OSType,
+		&template.ImageVersionID,
+		&template.RequiredBootMode,
+		&template.MinMemory,
+		&template.MinDisk,
+		&requiresTPM,
+		&requiresSecureBoot,
+		&template.Description,
+		&createdAt,
+	); err != nil {
+		return SystemTemplate{}, err
+	}
+	template.RequiresTPM = requiresTPM == 1
+	template.RequiresSecureBoot = requiresSecureBoot == 1
+	template.CreatedAt = parseTime(createdAt)
+	return template, nil
+}
+
+func nowText() string {
+	return time.Now().UTC().Format(time.RFC3339Nano)
+}
+
+func parseTime(value string) time.Time {
+	t, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
+func boolInt(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
+}

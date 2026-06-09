@@ -1,0 +1,116 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"clouddesktop/server/internal/store"
+)
+
+func TestHealthEndpointReportsOK(t *testing.T) {
+	router := NewRouter(store.NewMemoryStore())
+
+	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", res.Code)
+	}
+
+	var body map[string]string
+	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if body["status"] != "ok" {
+		t.Fatalf("unexpected status: %v", body)
+	}
+}
+
+func TestLoginWithDefaultAdminReturnsToken(t *testing.T) {
+	router := NewRouter(store.NewMemoryStore())
+	payload := []byte(`{"username":"admin","password":"admin123"}`)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", res.Code, res.Body.String())
+	}
+
+	var body map[string]string
+	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if body["token"] == "" {
+		t.Fatal("expected token")
+	}
+}
+
+func TestAgentRegisterThenHeartbeatAndClaimTask(t *testing.T) {
+	st := store.NewMemoryStore()
+	router := NewRouter(st)
+
+	registerBody := []byte(`{"name":"pc-01","mac":"00:11:22:33:44:55","ip":"192.168.1.21","hostname":"pc-01","boot_mode":"UEFI","agent_mode":"cloudos","cpu":"Intel i5","memory":8589934592,"disk_size":274877906944}`)
+	registerReq := httptest.NewRequest(http.MethodPost, "/api/agent/register", bytes.NewReader(registerBody))
+	registerReq.Header.Set("Content-Type", "application/json")
+	registerRes := httptest.NewRecorder()
+	router.ServeHTTP(registerRes, registerReq)
+
+	if registerRes.Code != http.StatusOK {
+		t.Fatalf("expected register 200, got %d: %s", registerRes.Code, registerRes.Body.String())
+	}
+
+	var registered struct {
+		TerminalID int64  `json:"terminal_id"`
+		Token      string `json:"terminal_token"`
+	}
+	if err := json.Unmarshal(registerRes.Body.Bytes(), &registered); err != nil {
+		t.Fatalf("decode register: %v", err)
+	}
+	if registered.TerminalID == 0 || registered.Token == "" {
+		t.Fatalf("unexpected register response: %+v", registered)
+	}
+
+	taskID, err := st.CreateTask("reboot", []int64{registered.TerminalID}, map[string]any{"reason": "test"})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	heartbeatBody := []byte(`{"status":"online_cloudos","ip":"192.168.1.21","current_system":"cloudos"}`)
+	heartbeatReq := httptest.NewRequest(http.MethodPost, "/api/agent/heartbeat", bytes.NewReader(heartbeatBody))
+	heartbeatReq.Header.Set("Content-Type", "application/json")
+	heartbeatReq.Header.Set("Authorization", "Bearer "+registered.Token)
+	heartbeatRes := httptest.NewRecorder()
+	router.ServeHTTP(heartbeatRes, heartbeatReq)
+
+	if heartbeatRes.Code != http.StatusOK {
+		t.Fatalf("expected heartbeat 200, got %d: %s", heartbeatRes.Code, heartbeatRes.Body.String())
+	}
+
+	tasksReq := httptest.NewRequest(http.MethodGet, "/api/agent/tasks", nil)
+	tasksReq.Header.Set("Authorization", "Bearer "+registered.Token)
+	tasksRes := httptest.NewRecorder()
+	router.ServeHTTP(tasksRes, tasksReq)
+
+	if tasksRes.Code != http.StatusOK {
+		t.Fatalf("expected tasks 200, got %d: %s", tasksRes.Code, tasksRes.Body.String())
+	}
+
+	var tasksBody []struct {
+		ID     int64  `json:"id"`
+		Type   string `json:"type"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(tasksRes.Body.Bytes(), &tasksBody); err != nil {
+		t.Fatalf("decode tasks: %v", err)
+	}
+	if len(tasksBody) != 1 || tasksBody[0].ID != taskID || tasksBody[0].Type != "reboot" || tasksBody[0].Status != "claimed" {
+		t.Fatalf("unexpected tasks: %+v", tasksBody)
+	}
+}

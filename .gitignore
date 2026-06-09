@@ -1,0 +1,42 @@
+# Runtime data
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Images and large artifacts
+images/
+*.qcow2
+*.iso
+*.img
+*.vhd
+*.vhdx
+
+# Go
+bin/
+coverage.out
+
+# Node / Electron
+node_modules/
+dist/
+dist-electron/
+release/
+out/
+.vite/
+
+# cloudos build outputs
+cloudos/build/
+cloudos/output/
+cloudos/cache/
+
+# Local config and logs
+*.log
+.env
+.env.local
+
+# Editor
+.vscode/
+.idea/
+Thumbs.db
