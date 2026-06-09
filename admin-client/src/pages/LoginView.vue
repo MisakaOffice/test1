@@ -1,7 +1,7 @@
 <template>
   <div class="login-shell">
     <a-card class="login-card" title="TCI 云桌面管理端">
-      <a-form layout="vertical" @finish="handleLogin">
+      <a-form layout="vertical" @finish="handleLogin" @submit.prevent>
         <a-form-item label="服务器地址">
           <a-input v-model:value="serverUrl" placeholder="http://127.0.0.1:8080" @blur="saveServer" />
         </a-form-item>
@@ -19,7 +19,7 @@
           <a-input-password v-model:value="password" autocomplete="current-password" />
         </a-form-item>
         <a-alert v-if="error" type="error" :message="error" show-icon style="margin-bottom: 16px" />
-        <a-button type="primary" html-type="submit" block :loading="loading">登录</a-button>
+        <a-button type="primary" html-type="button" block :loading="loading" @click="handleLogin">登录</a-button>
       </a-form>
     </a-card>
   </div>
