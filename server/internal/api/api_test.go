@@ -33,6 +33,42 @@ func TestHealthEndpointReportsOK(t *testing.T) {
 	}
 }
 
+func TestCORSAllowsElectronRendererOrigin(t *testing.T) {
+	router := NewRouter(store.NewMemoryStore())
+
+	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	req.Header.Set("Origin", "http://localhost:5173")
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", res.Code)
+	}
+	if got := res.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:5173" {
+		t.Fatalf("unexpected Access-Control-Allow-Origin: %q", got)
+	}
+	if got := res.Header().Get("Access-Control-Allow-Headers"); got == "" {
+		t.Fatal("expected Access-Control-Allow-Headers")
+	}
+}
+
+func TestCORSHandlesPreflight(t *testing.T) {
+	router := NewRouter(store.NewMemoryStore())
+
+	req := httptest.NewRequest(http.MethodOptions, "/api/health", nil)
+	req.Header.Set("Origin", "http://localhost:5173")
+	req.Header.Set("Access-Control-Request-Method", http.MethodGet)
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+
+	if res.Code != http.StatusNoContent {
+		t.Fatalf("expected 204, got %d", res.Code)
+	}
+	if got := res.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:5173" {
+		t.Fatalf("unexpected Access-Control-Allow-Origin: %q", got)
+	}
+}
+
 func TestLoginWithDefaultAdminReturnsToken(t *testing.T) {
 	router := NewRouter(store.NewMemoryStore())
 	payload := []byte(`{"username":"admin","password":"admin123"}`)

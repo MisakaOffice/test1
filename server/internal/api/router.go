@@ -21,6 +21,7 @@ func NewRouter(st store.Store) *gin.Engine {
 	server := &Server{store: st}
 	router := gin.New()
 	router.Use(gin.Recovery())
+	router.Use(corsMiddleware())
 
 	api := router.Group("/api")
 	api.GET("/health", server.health)
@@ -323,4 +324,22 @@ func (s *Server) uploadComplete(c *gin.Context) {
 func bearerToken(c *gin.Context) string {
 	header := c.GetHeader("Authorization")
 	return strings.TrimPrefix(header, "Bearer ")
+}
+
+func corsMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		origin := c.GetHeader("Origin")
+		if origin != "" {
+			c.Header("Access-Control-Allow-Origin", origin)
+			c.Header("Vary", "Origin")
+			c.Header("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS")
+			c.Header("Access-Control-Allow-Headers", "Authorization,Content-Type,Range")
+			c.Header("Access-Control-Expose-Headers", "Accept-Ranges,Content-Length,Content-Range,X-Image-SHA256")
+		}
+		if c.Request.Method == http.MethodOptions {
+			c.AbortWithStatus(http.StatusNoContent)
+			return
+		}
+		c.Next()
+	}
 }
