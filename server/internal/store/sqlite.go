@@ -468,6 +468,12 @@ func (s *SQLiteStore) ListImageVersions() []ImageVersion {
 	return result
 }
 
+func (s *SQLiteStore) GetImageVersion(id int64) (ImageVersion, bool) {
+	row := s.db.QueryRow(`SELECT id, image_id, version, format, file_path, virtual_size, actual_size, sha256, boot_modes, partition_table, status, created_from_terminal_id, created_at FROM image_versions WHERE id = ?`, id)
+	version, err := scanImageVersion(row)
+	return version, err == nil
+}
+
 func (s *SQLiteStore) ListSystemTemplates() []SystemTemplate {
 	rows, err := s.db.Query(`SELECT id, name, os_type, image_version_id, required_boot_mode, min_memory, min_disk, requires_tpm, requires_secure_boot, description, created_at FROM system_templates ORDER BY id`)
 	if err != nil {

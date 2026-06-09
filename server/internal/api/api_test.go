@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
 	"testing"
 
 	"clouddesktop/server/internal/store"
@@ -112,5 +115,45 @@ func TestAgentRegisterThenHeartbeatAndClaimTask(t *testing.T) {
 	}
 	if len(tasksBody) != 1 || tasksBody[0].ID != taskID || tasksBody[0].Type != "reboot" || tasksBody[0].Status != "claimed" {
 		t.Fatalf("unexpected tasks: %+v", tasksBody)
+	}
+}
+
+func TestAgentImageDownloadSupportsHTTPRange(t *testing.T) {
+	st := store.NewMemoryStore()
+	router := NewRouter(st)
+	imagePath := filepath.Join(t.TempDir(), "win10.qcow2")
+	if err := os.WriteFile(imagePath, []byte("qcow2-image-content"), 0644); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+	if _, err := st.CreateImage(store.CreateImageInput{
+		Name:           "Windows 10",
+		OSType:         "windows10",
+		Version:        "v1",
+		Format:         "qcow2",
+		FilePath:       imagePath,
+		SHA256:         "sha",
+		BootModes:      "UEFI",
+		PartitionTable: "GPT",
+	}); err != nil {
+		t.Fatalf("create image: %v", err)
+	}
+	versions := st.ListImageVersions()
+	if len(versions) != 1 {
+		t.Fatalf("expected one version, got %+v", versions)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/agent/images/"+strconv.FormatInt(versions[0].ID, 10)+"/download", nil)
+	req.Header.Set("Range", "bytes=0-4")
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+
+	if res.Code != http.StatusPartialContent {
+		t.Fatalf("expected 206, got %d: %s", res.Code, res.Body.String())
+	}
+	if res.Body.String() != "qcow2" {
+		t.Fatalf("unexpected body: %q", res.Body.String())
+	}
+	if res.Header().Get("Accept-Ranges") != "bytes" {
+		t.Fatalf("expected Accept-Ranges header, got %q", res.Header().Get("Accept-Ranges"))
 	}
 }

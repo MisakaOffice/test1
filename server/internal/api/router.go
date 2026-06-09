@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 
@@ -285,7 +286,26 @@ func (s *Server) agentTaskProgress(c *gin.Context) {
 }
 
 func (s *Server) agentImageDownload(c *gin.Context) {
-	c.JSON(http.StatusNotImplemented, gin.H{"error": "image file download is configured in the SQLite-backed server runtime"})
+	versionID, _ := strconv.ParseInt(c.Param("version_id"), 10, 64)
+	version, ok := s.store.GetImageVersion(versionID)
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "image version not found"})
+		return
+	}
+	file, err := os.Open(version.FilePath)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "image file not found"})
+		return
+	}
+	defer file.Close()
+	stat, err := file.Stat()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to stat image file"})
+		return
+	}
+	c.Header("Accept-Ranges", "bytes")
+	c.Header("X-Image-SHA256", version.SHA256)
+	http.ServeContent(c.Writer, c.Request, stat.Name(), stat.ModTime(), file)
 }
 
 func (s *Server) uploadInit(c *gin.Context) {

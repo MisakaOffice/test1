@@ -1,0 +1,13 @@
+[Unit]
+Description=TCI Guestool Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/guestool-linux
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

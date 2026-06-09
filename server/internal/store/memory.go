@@ -28,6 +28,7 @@ type Store interface {
 	CreateImage(input CreateImageInput) (Image, error)
 	PublishImage(id int64) (Image, error)
 	ListImageVersions() []ImageVersion
+	GetImageVersion(id int64) (ImageVersion, bool)
 	ListSystemTemplates() []SystemTemplate
 	CreateSystemTemplate(input CreateSystemTemplateInput) (SystemTemplate, error)
 	GetSystemTemplate(id int64) (SystemTemplate, bool)
@@ -398,6 +399,13 @@ func (s *MemoryStore) ListImageVersions() []ImageVersion {
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
 	return result
+}
+
+func (s *MemoryStore) GetImageVersion(id int64) (ImageVersion, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	version, ok := s.imageVersions[id]
+	return version, ok
 }
 
 func (s *MemoryStore) ListSystemTemplates() []SystemTemplate {
