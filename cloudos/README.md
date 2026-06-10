@@ -92,6 +92,54 @@ The `POST_MATERIALIZE_ACTION=reboot` path runs `sync` and then `systemctl reboot
 
 The older Windows 10 UEFI partition flow remains available by importing a system with `MATERIALIZATION_MODE=partition` and setting `RUNTIME_PARTITION` plus `EFI_PARTITION`.
 
+## TCI UEFI boot control manifest
+
+The first boot-control implementation uses a manifest plus generated `systemd-boot` or GRUB entries. This keeps the UEFI boot menu behavior testable before replacing it with a native `tci-bootx64.efi` binary.
+
+The manifest path is:
+
+```text
+/tci/boot/manifest.json
+```
+
+An example is installed at:
+
+```text
+/etc/tci/boot-manifest.example.json
+```
+
+Initialize and inspect it:
+
+```bash
+tci-bootctl.sh init
+tci-bootctl.sh list
+tci-bootctl.sh next-target
+```
+
+The manifest records:
+
+- `default_system`: the system selected when no operator choice is made
+- `timeout_seconds`: boot menu timeout
+- `cloudos_updater_efi_path`: fallback path when a system needs download, update, or repair
+- `systems[].status`: `ready` or `needs_update`
+- `systems[].efi_path`: UEFI chainload path for ready systems
+
+After CloudOS downloads, verifies, and materializes a system, mark it ready and render transitional boot menu files:
+
+```bash
+tci-bootctl.sh mark-ready cirros
+tci-bootctl.sh render-systemd-boot
+tci-bootctl.sh render-grub
+```
+
+When the server publishes a newer image, mark that system for CloudOS update:
+
+```bash
+tci-bootctl.sh mark-needs-update cirros cirros-0.5.2-v2
+```
+
+For a ready system, `next-target` returns its `efi_path`. For a system that needs update, it returns `cloudos_updater_efi_path`. Native UEFI code can later use the same `manifest.json` decision model.
+
 ## Installer dry-run and staged install
 
 `installer/install-cloudos.sh` is the first-stage installer. It prints the partition plan, renders the CloudOS agent config, installs runtime scripts, and enables the CloudOS agent service. It does not automate real partitioning in phase 1.

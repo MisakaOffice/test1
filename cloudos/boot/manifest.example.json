@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "default_system": "cirros",
+  "timeout_seconds": 5,
+  "cloudos_updater_efi_path": "\\EFI\\TCI\\cloudos-updater.efi",
+  "systems": [
+    {
+      "id": "cirros",
+      "name": "CirrOS",
+      "status": "ready",
+      "boot_type": "uefi_chainload",
+      "efi_path": "\\EFI\\TCI\\cirros\\bootx64.efi",
+      "image_version": "cirros-0.5.2",
+      "materialization_mode": "disk"
+    },
+    {
+      "id": "win10-office",
+      "name": "Windows 10 Office",
+      "status": "needs_update",
+      "boot_type": "cloudos_update",
+      "efi_path": "\\EFI\\Microsoft\\Boot\\bootmgfw.efi",
+      "image_version": "win10-office-v1",
+      "materialization_mode": "disk"
+    }
+  ]
+}

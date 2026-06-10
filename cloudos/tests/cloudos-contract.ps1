@@ -32,6 +32,8 @@ Assert-PathExists "scripts\enable-ssh-debug.sh"
 Assert-PathExists "scripts\import-qcow2-system.sh"
 Assert-PathExists "scripts\materialize-disk-image.sh"
 Assert-PathExists "scripts\cloudos-boot-menu.sh"
+Assert-PathExists "scripts\tci-bootctl.sh"
+Assert-PathExists "boot\manifest.example.json"
 Assert-PathExists "systemd\cloudos-agent.service"
 Assert-PathExists "systemd\cloudos-boot-menu.service"
 Assert-PathExists "builder\build-live-iso.sh"
@@ -39,9 +41,11 @@ Assert-PathExists "builder\config\package-lists\tci-cloudos.list.chroot"
 Assert-PathExists "builder\config\includes.chroot\usr\local\bin\cloudos-agent.sh"
 Assert-PathExists "builder\config\includes.chroot\usr\local\bin\cloudos-boot-menu.sh"
 Assert-PathExists "builder\config\includes.chroot\usr\local\bin\import-qcow2-system.sh"
+Assert-PathExists "builder\config\includes.chroot\usr\local\bin\tci-bootctl.sh"
 Assert-PathExists "builder\config\includes.chroot\etc\systemd\system\cloudos-agent.service"
 Assert-PathExists "builder\config\includes.chroot\etc\systemd\system\cloudos-boot-menu.service"
 Assert-PathExists "builder\config\includes.chroot\etc\tci\cloudos-agent.json"
+Assert-PathExists "builder\config\includes.chroot\etc\tci\boot-manifest.example.json"
 Assert-PathExists "builder\config\hooks\live\0100-enable-tci-services.hook.chroot"
 
 $agent = Read-Text "scripts\cloudos-agent.sh"
@@ -95,6 +99,22 @@ Assert-Contains $bootMenu "select_system" "boot menu must expose selection funct
 Assert-Contains $bootMenu "DRY_RUN" "boot menu must preserve dry-run safety"
 Assert-Contains $bootMenu "current-system" "boot menu must read file-based current system pointer"
 
+$bootCtl = Read-Text "scripts\tci-bootctl.sh"
+Assert-Contains $bootCtl 'MANIFEST_PATH="${MANIFEST_PATH:-/tci/boot/manifest.json}"' "tci-bootctl must default to /tci/boot/manifest.json"
+Assert-Contains $bootCtl "render_systemd_boot" "tci-bootctl must render systemd-boot entries"
+Assert-Contains $bootCtl "render_grub" "tci-bootctl must render GRUB menu entries"
+Assert-Contains $bootCtl "mark_ready" "tci-bootctl must mark systems ready after materialization"
+Assert-Contains $bootCtl "mark_needs_update" "tci-bootctl must mark systems needing CloudOS updates"
+Assert-Contains $bootCtl "next_target" "tci-bootctl must decide whether to chainload a system or enter CloudOS updater"
+Assert-Contains $bootCtl "cloudos_updater_efi_path" "tci-bootctl must keep a CloudOS updater EFI fallback path"
+
+$manifestExample = Get-Content -Encoding UTF8 -Raw (Join-Path $root "boot\manifest.example.json") | ConvertFrom-Json
+foreach ($field in @("schema_version", "default_system", "timeout_seconds", "cloudos_updater_efi_path", "systems")) {
+  if (-not ($manifestExample.PSObject.Properties.Name -contains $field)) {
+    throw "manifest.example.json missing field: $field"
+  }
+}
+
 $installer = Read-Text "installer\install-cloudos.sh"
 Assert-Contains $installer 'TCI_ALLOW_DESTRUCTIVE="${TCI_ALLOW_DESTRUCTIVE:-0}"' "installer must require destructive opt-in"
 Assert-Contains $installer "render_agent_config" "installer must render cloudos-agent.json"
@@ -106,7 +126,9 @@ Assert-Contains $installer "target_path /usr/local/bin" "installer must target /
 Assert-Contains $installer '$bin_dir/cloudos-agent.sh' "installer must install cloudos-agent.sh"
 Assert-Contains $installer '$bin_dir/import-qcow2-system.sh' "installer must install import-qcow2-system.sh"
 Assert-Contains $installer '$bin_dir/materialize-disk-image.sh' "installer must install materialize-disk-image.sh"
+Assert-Contains $installer '$bin_dir/tci-bootctl.sh' "installer must install tci-bootctl.sh"
 Assert-Contains $installer '$bin_dir/cloudos-boot-menu.sh' "installer must install cloudos-boot-menu.sh"
+Assert-Contains $installer "boot-manifest.example.json" "installer must install the boot manifest example"
 Assert-Contains $installer "systemctl enable cloudos-agent.service" "installer must enable cloudos agent service"
 Assert-Contains $installer "systemctl enable cloudos-boot-menu.service" "installer must enable cloudos boot menu service"
 Assert-Contains $installer "enable-ssh-debug.sh" "installer must include SSH debug enablement path"
@@ -119,6 +141,10 @@ Assert-Contains $readme "TCI_ALLOW_DESTRUCTIVE=1" "README must document destruct
 Assert-Contains $readme "import-qcow2-system.sh" "README must document qcow2 system import"
 Assert-Contains $readme "cloudos-boot-menu.sh" "README must document boot menu"
 Assert-Contains $readme "POST_MATERIALIZE_ACTION=reboot" "README must document rebooting into materialized systems"
+Assert-Contains $readme "tci-bootctl.sh" "README must document the TCI boot control utility"
+Assert-Contains $readme "manifest.json" "README must document the boot manifest"
+Assert-Contains $readme "systemd-boot" "README must document the systemd-boot transition path"
+Assert-Contains $readme "GRUB" "README must document the GRUB transition path"
 Assert-Contains $readme "build-live-iso.sh" "README must document live ISO build"
 
 $packageList = Read-Text "builder\config\package-lists\tci-cloudos.list.chroot"

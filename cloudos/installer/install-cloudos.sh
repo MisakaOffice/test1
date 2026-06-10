@@ -134,17 +134,20 @@ ENV
 }
 
 install_runtime_files() {
-  local bin_dir systemd_dir
+  local bin_dir systemd_dir tci_dir
   bin_dir="$(target_path /usr/local/bin)"
   systemd_dir="$(target_path /etc/systemd/system)"
-  run_or_echo mkdir -p "$bin_dir" "$systemd_dir"
+  tci_dir="$(target_path /etc/tci)"
+  run_or_echo mkdir -p "$bin_dir" "$systemd_dir" "$tci_dir"
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/cloudos-agent.sh" "$bin_dir/cloudos-agent.sh"
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/download-image.sh" "$bin_dir/download-image.sh"
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/import-qcow2-system.sh" "$bin_dir/import-qcow2-system.sh"
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/cloudos-boot-menu.sh" "$bin_dir/cloudos-boot-menu.sh"
+  run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/tci-bootctl.sh" "$bin_dir/tci-bootctl.sh"
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/materialize-disk-image.sh" "$bin_dir/materialize-disk-image.sh"
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/materialize-windows10-uefi.sh" "$bin_dir/materialize-windows10-uefi.sh"
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/enable-ssh-debug.sh" "$bin_dir/enable-ssh-debug.sh"
+  run_or_echo install -m 0644 "$CLOUDOS_ROOT/boot/manifest.example.json" "$tci_dir/boot-manifest.example.json"
   run_or_echo install -m 0644 "$CLOUDOS_ROOT/systemd/cloudos-agent.service" "$systemd_dir/cloudos-agent.service"
   run_or_echo install -m 0644 "$CLOUDOS_ROOT/systemd/cloudos-boot-menu.service" "$systemd_dir/cloudos-boot-menu.service"
 }
