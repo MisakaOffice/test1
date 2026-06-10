@@ -32,6 +32,7 @@ Assert-PathExists "scripts\download-image.sh"
 Assert-PathExists "scripts\enable-ssh-debug.sh"
 Assert-PathExists "scripts\import-qcow2-system.sh"
 Assert-PathExists "scripts\materialize-disk-image.sh"
+Assert-PathExists "scripts\launch-qcow2-qemu.sh"
 Assert-PathExists "scripts\cloudos-boot-menu.sh"
 Assert-PathExists "scripts\tci-bootctl.sh"
 Assert-PathExists "boot\manifest.example.json"
@@ -43,6 +44,7 @@ Assert-PathExists "builder\config\includes.chroot\usr\local\bin\cloudos-agent.sh
 Assert-PathExists "builder\config\includes.chroot\usr\local\bin\cloudos-firstboot-ui.sh"
 Assert-PathExists "builder\config\includes.chroot\usr\local\bin\cloudos-boot-menu.sh"
 Assert-PathExists "builder\config\includes.chroot\usr\local\bin\import-qcow2-system.sh"
+Assert-PathExists "builder\config\includes.chroot\usr\local\bin\launch-qcow2-qemu.sh"
 Assert-PathExists "builder\config\includes.chroot\usr\local\bin\tci-bootctl.sh"
 Assert-PathExists "builder\config\includes.chroot\etc\systemd\system\cloudos-agent.service"
 Assert-PathExists "builder\config\includes.chroot\etc\systemd\system\cloudos-boot-menu.service"
@@ -83,6 +85,15 @@ Assert-Contains $diskMaterialize 'DRY_RUN="${DRY_RUN:-1}"' "disk materialize scr
 Assert-Contains $diskMaterialize 'TCI_ALLOW_DESTRUCTIVE="${TCI_ALLOW_DESTRUCTIVE:-0}"' "disk materialize script must require destructive opt-in"
 Assert-Contains $diskMaterialize "qemu-img convert -p -O raw" "disk materialize script must convert qcow2 to raw disk"
 
+$qemuLauncher = Read-Text "scripts\launch-qcow2-qemu.sh"
+Assert-Contains $qemuLauncher 'IMAGE_PATH="${IMAGE_PATH:-}"' "qemu launcher must require IMAGE_PATH"
+Assert-Contains $qemuLauncher 'BOOT_MODE="${BOOT_MODE:-Legacy}"' "qemu launcher must read BOOT_MODE"
+Assert-Contains $qemuLauncher "OVMF_CODE" "qemu launcher must support OVMF for UEFI images"
+Assert-Contains $qemuLauncher "qemu-system-x86_64" "qemu launcher must start qemu-system-x86_64"
+Assert-Contains $qemuLauncher "-drive" "qemu launcher must boot the selected qcow2 as a disk"
+Assert-Contains $qemuLauncher "format=qcow2" "qemu launcher must treat selected images as qcow2"
+Assert-Contains $qemuLauncher "-nographic" "qemu launcher must run on the firstboot tty"
+
 $importer = Read-Text "scripts\import-qcow2-system.sh"
 Assert-Contains $importer 'SYSTEMS_DIR="${SYSTEMS_DIR:-/tci/systems}"' "importer must default to /tci/systems"
 Assert-Contains $importer "qemu-img info" "importer must inspect qcow2 metadata"
@@ -98,6 +109,9 @@ Assert-Contains $bootMenu 'TARGET_DISK="${TARGET_DISK:-}"' "boot menu must accep
 Assert-Contains $bootMenu 'SELECT_SYSTEM_ID="${SELECT_SYSTEM_ID:-}"' "boot menu must allow non-interactive system selection"
 Assert-Contains $bootMenu 'POST_MATERIALIZE_ACTION="${POST_MATERIALIZE_ACTION:-none}"' "boot menu must support a post-materialize action"
 Assert-Contains $bootMenu "materialization_mode" "boot menu must read materialization mode metadata"
+Assert-Contains $bootMenu "qemu:*)" "boot menu must support qemu mode for direct qcow2 launch"
+Assert-Contains $bootMenu "launch-qcow2-qemu.sh" "boot menu must launch qemu for qemu mode"
+Assert-Contains $bootMenu 'BOOT_MODE="$boot_mode"' "boot menu must pass selected boot mode to qemu launcher"
 Assert-Contains $bootMenu "materialize-disk-image.sh" "boot menu must support whole-disk image materialization"
 Assert-Contains $bootMenu "materialize-windows10-uefi.sh" "boot menu must materialize selected Windows qcow2"
 Assert-Contains $bootMenu "systemctl reboot" "boot menu must be able to reboot after materialization"
@@ -134,6 +148,7 @@ Assert-Contains $installer '$bin_dir/cloudos-agent.sh' "installer must install c
 Assert-Contains $installer '$bin_dir/cloudos-firstboot-ui.sh' "installer must install cloudos-firstboot-ui.sh"
 Assert-Contains $installer '$bin_dir/import-qcow2-system.sh' "installer must install import-qcow2-system.sh"
 Assert-Contains $installer '$bin_dir/materialize-disk-image.sh' "installer must install materialize-disk-image.sh"
+Assert-Contains $installer '$bin_dir/launch-qcow2-qemu.sh' "installer must install launch-qcow2-qemu.sh"
 Assert-Contains $installer '$bin_dir/tci-bootctl.sh' "installer must install tci-bootctl.sh"
 Assert-Contains $installer '$bin_dir/cloudos-boot-menu.sh' "installer must install cloudos-boot-menu.sh"
 Assert-Contains $installer "boot-manifest.example.json" "installer must install the boot manifest example"
@@ -156,7 +171,7 @@ Assert-Contains $readme "GRUB" "README must document the GRUB transition path"
 Assert-Contains $readme "build-live-iso.sh" "README must document live ISO build"
 
 $packageList = Read-Text "builder\config\package-lists\tci-cloudos.list.chroot"
-foreach ($package in @("curl", "jq", "openssh-server", "qemu-utils", "whiptail", "parted", "efibootmgr", "ntfs-3g")) {
+foreach ($package in @("curl", "jq", "openssh-server", "ovmf", "qemu-utils", "qemu-system-x86", "whiptail", "parted", "efibootmgr", "ntfs-3g")) {
   Assert-Contains $packageList $package "live ISO package list must include $package"
 }
 if ($packageList.Contains("grub-efi-amd64") -and $packageList.Contains("grub-pc")) {
@@ -170,6 +185,7 @@ Assert-Contains $liveBuilder "cloudos/output" "build-live-iso.sh must keep outpu
 Assert-Contains $liveBuilder "LB_MIRROR_BOOTSTRAP" "build-live-iso.sh must allow configurable Debian mirror"
 Assert-Contains $liveBuilder "LB_ARCHIVE_AREAS" "build-live-iso.sh must allow non-free-firmware archive areas for hardware support"
 Assert-Contains $liveBuilder "LB_MIRROR_SECURITY" "build-live-iso.sh must allow configurable Debian security mirror"
+Assert-Contains $liveBuilder "launch-qcow2-qemu.sh" "build-live-iso.sh must include qemu launcher"
 
 $serviceHook = Read-Text "builder\config\hooks\live\0100-enable-tci-services.hook.chroot"
 Assert-Contains $serviceHook "systemctl enable cloudos-agent.service" "live hook must enable cloudos-agent.service"

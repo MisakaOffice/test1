@@ -105,6 +105,11 @@ materialize_selected_system() {
   fi
 
   case "$materialization_mode:$os_type:$boot_mode" in
+    qemu:*)
+      IMAGE_PATH="$image_path" \
+      BOOT_MODE="$boot_mode" \
+      "$script_dir/launch-qcow2-qemu.sh"
+      ;;
     disk:*)
       IMAGE_PATH="$image_path" \
       TARGET_DISK="$TARGET_DISK" \
@@ -160,6 +165,13 @@ main() {
   selected="$(select_system)"
   echo "selected system: $selected"
   materialize_selected_system "$selected"
+  local selected_metadata selected_mode
+  selected_metadata="$SYSTEMS_DIR/$selected/system.json"
+  selected_mode="$(system_value "$selected_metadata" '.materialization_mode')"
+  if [[ "$selected_mode" == "qemu" ]]; then
+    echo "qemu mode completed; post materialize action skipped"
+    return
+  fi
   post_materialize "$POST_MATERIALIZE_ACTION"
 }
 

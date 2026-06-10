@@ -11,8 +11,10 @@ jq
 lshw
 ntfs-3g
 openssh-server
+ovmf
 parted
 pciutils
+qemu-system-x86
 qemu-utils
 smartmontools
 sudo

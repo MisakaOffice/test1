@@ -92,6 +92,32 @@ The `POST_MATERIALIZE_ACTION=reboot` path runs `sync` and then `systemctl reboot
 
 The older Windows 10 UEFI partition flow remains available by importing a system with `MATERIALIZATION_MODE=partition` and setting `RUNTIME_PARTITION` plus `EFI_PARTITION`.
 
+For classroom demos or compatibility testing, a system can also be imported with `MATERIALIZATION_MODE=qemu`. In this mode CloudOS does not write the local disk. Selecting the system from the firstboot menu launches the qcow2 directly with `qemu-system-x86_64` on the CloudOS tty:
+
+```bash
+SYSTEMS_DIR=/tci/systems \
+SOURCE_QCOW2=/tci/cache/cirros.qcow2 \
+SYSTEM_ID=cirros-qemu \
+SYSTEM_NAME='CirrOS QEMU' \
+OS_TYPE=cirros \
+BOOT_MODE=UEFI \
+MATERIALIZATION_MODE=qemu \
+./scripts/import-qcow2-system.sh
+```
+
+Then boot or run the menu:
+
+```bash
+SYSTEMS_DIR=/tci/systems \
+SELECT_SYSTEM_ID=cirros-qemu \
+QEMU_MEMORY=256M \
+QEMU_CPUS=1 \
+QEMU_SNAPSHOT=1 \
+./scripts/cloudos-boot-menu.sh
+```
+
+When the QEMU guest exits, CloudOS remains the base system. Rebooting the machine returns to CloudOS/Debian unless a separate disk materialization flow has been used.
+
 ## TCI UEFI boot control manifest
 
 The first boot-control implementation uses a manifest plus generated `systemd-boot` or GRUB entries. This keeps the UEFI boot menu behavior testable before replacing it with a native `tci-bootx64.efi` binary.
@@ -202,7 +228,7 @@ The live ISO includes:
 - `cloudos-agent.service`
 - `cloudos-boot-menu.service`
 - SSH server packages for debug access
-- `qemu-utils`, `jq`, `whiptail`, partitioning tools, and diagnostics packages
+- `qemu-utils`, `qemu-system-x86`, `ovmf`, `jq`, `whiptail`, partitioning tools, and diagnostics packages
 
 The included services still default to `DRY_RUN=1`; the ISO will not write a runtime system partition unless the operator explicitly changes the runtime environment and sets the destructive opt-in values.
 `cloudos-boot-menu.service` is configured with `POST_MATERIALIZE_ACTION=reboot`, so once `DRY_RUN=0`, `TCI_ALLOW_DESTRUCTIVE=1`, and a valid `TARGET_DISK` are provided, a successful whole-disk materialization will reboot into the target system instead of leaving the machine in CloudOS.

@@ -146,6 +146,7 @@ install_runtime_files() {
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/cloudos-boot-menu.sh" "$bin_dir/cloudos-boot-menu.sh"
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/tci-bootctl.sh" "$bin_dir/tci-bootctl.sh"
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/materialize-disk-image.sh" "$bin_dir/materialize-disk-image.sh"
+  run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/launch-qcow2-qemu.sh" "$bin_dir/launch-qcow2-qemu.sh"
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/materialize-windows10-uefi.sh" "$bin_dir/materialize-windows10-uefi.sh"
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/enable-ssh-debug.sh" "$bin_dir/enable-ssh-debug.sh"
   run_or_echo install -m 0644 "$CLOUDOS_ROOT/boot/manifest.example.json" "$tci_dir/boot-manifest.example.json"
