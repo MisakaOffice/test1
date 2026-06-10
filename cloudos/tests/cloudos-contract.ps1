@@ -107,11 +107,17 @@ $packageList = Read-Text "builder\config\package-lists\tci-cloudos.list.chroot"
 foreach ($package in @("curl", "jq", "openssh-server", "qemu-utils", "whiptail", "parted", "efibootmgr", "ntfs-3g")) {
   Assert-Contains $packageList $package "live ISO package list must include $package"
 }
+if ($packageList.Contains("grub-efi-amd64") -and $packageList.Contains("grub-pc")) {
+  throw "live ISO package list must not install conflicting grub-efi-amd64 and grub-pc packages together"
+}
 
 $liveBuilder = Read-Text "builder\build-live-iso.sh"
 Assert-Contains $liveBuilder "lb config" "build-live-iso.sh must configure live-build"
 Assert-Contains $liveBuilder "lb build" "build-live-iso.sh must run live-build"
 Assert-Contains $liveBuilder "cloudos/output" "build-live-iso.sh must keep output under cloudos/output"
+Assert-Contains $liveBuilder "LB_MIRROR_BOOTSTRAP" "build-live-iso.sh must allow configurable Debian mirror"
+Assert-Contains $liveBuilder "LB_ARCHIVE_AREAS" "build-live-iso.sh must allow non-free-firmware archive areas for hardware support"
+Assert-Contains $liveBuilder "LB_MIRROR_SECURITY" "build-live-iso.sh must allow configurable Debian security mirror"
 
 $serviceHook = Read-Text "builder\config\hooks\live\0100-enable-tci-services.hook.chroot"
 Assert-Contains $serviceHook "systemctl enable cloudos-agent.service" "live hook must enable cloudos-agent.service"

@@ -8,6 +8,11 @@ OUTPUT_DIR="$CLOUDOS_ROOT/output"
 BUILD_DIR="$CLOUDOS_ROOT/build/live-build"
 CONFIG_SRC="$SCRIPT_DIR/config"
 INCLUDES_DIR="$CONFIG_SRC/includes.chroot"
+LB_MIRROR_BOOTSTRAP="${LB_MIRROR_BOOTSTRAP:-http://mirrors.tuna.tsinghua.edu.cn/debian/}"
+LB_MIRROR_CHROOT="${LB_MIRROR_CHROOT:-$LB_MIRROR_BOOTSTRAP}"
+LB_MIRROR_BINARY="${LB_MIRROR_BINARY:-$LB_MIRROR_BOOTSTRAP}"
+LB_MIRROR_SECURITY="${LB_MIRROR_SECURITY:-http://mirrors.tuna.tsinghua.edu.cn/debian-security/}"
+LB_ARCHIVE_AREAS="${LB_ARCHIVE_AREAS:-main contrib non-free-firmware non-free}"
 
 if ! command -v lb >/dev/null 2>&1; then
   echo "live-build command 'lb' not found. Install live-build on Debian before building the ISO." >&2
@@ -33,6 +38,12 @@ lb config \
   --distribution bookworm \
   --architectures amd64 \
   --binary-images iso-hybrid \
+  --archive-areas "$LB_ARCHIVE_AREAS" \
+  --mirror-bootstrap "$LB_MIRROR_BOOTSTRAP" \
+  --mirror-chroot "$LB_MIRROR_CHROOT" \
+  --mirror-chroot-security "$LB_MIRROR_SECURITY" \
+  --mirror-binary "$LB_MIRROR_BINARY" \
+  --mirror-binary-security "$LB_MIRROR_SECURITY" \
   --bootappend-live "boot=live components hostname=cloudos username=tci"
 lb build
 

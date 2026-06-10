@@ -5,8 +5,6 @@ dosfstools
 efibootmgr
 e2fsprogs
 gdisk
-grub-efi-amd64
-grub-pc
 iproute2
 isc-dhcp-client
 jq
