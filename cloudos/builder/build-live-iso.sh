@@ -21,6 +21,7 @@ fi
 
 mkdir -p "$OUTPUT_DIR" "$BUILD_DIR"
 install -m 0755 "$CLOUDOS_ROOT/scripts/cloudos-agent.sh" "$INCLUDES_DIR/usr/local/bin/cloudos-agent.sh"
+install -m 0755 "$CLOUDOS_ROOT/scripts/cloudos-firstboot-ui.sh" "$INCLUDES_DIR/usr/local/bin/cloudos-firstboot-ui.sh"
 install -m 0755 "$CLOUDOS_ROOT/scripts/cloudos-boot-menu.sh" "$INCLUDES_DIR/usr/local/bin/cloudos-boot-menu.sh"
 install -m 0755 "$CLOUDOS_ROOT/scripts/import-qcow2-system.sh" "$INCLUDES_DIR/usr/local/bin/import-qcow2-system.sh"
 install -m 0755 "$CLOUDOS_ROOT/scripts/download-image.sh" "$INCLUDES_DIR/usr/local/bin/download-image.sh"

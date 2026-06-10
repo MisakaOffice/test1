@@ -2,6 +2,8 @@
 Description=TCI CloudOS Boot Menu
 After=network-online.target
 Wants=network-online.target
+Conflicts=getty@tty1.service
+Before=getty@tty1.service
 
 [Service]
 Type=oneshot
@@ -9,10 +11,14 @@ Environment=SYSTEMS_DIR=/tci/systems
 Environment=DRY_RUN=1
 Environment=POST_MATERIALIZE_ACTION=reboot
 EnvironmentFile=-/etc/default/tci-cloudos-boot
-ExecStart=/usr/local/bin/cloudos-boot-menu.sh
-StandardInput=tty
-StandardOutput=journal+console
-StandardError=journal+console
+ExecStart=/usr/local/bin/cloudos-firstboot-ui.sh
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=tty
 RemainAfterExit=yes
 
 [Install]

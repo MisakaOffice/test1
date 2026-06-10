@@ -140,6 +140,7 @@ install_runtime_files() {
   tci_dir="$(target_path /etc/tci)"
   run_or_echo mkdir -p "$bin_dir" "$systemd_dir" "$tci_dir"
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/cloudos-agent.sh" "$bin_dir/cloudos-agent.sh"
+  run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/cloudos-firstboot-ui.sh" "$bin_dir/cloudos-firstboot-ui.sh"
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/download-image.sh" "$bin_dir/download-image.sh"
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/import-qcow2-system.sh" "$bin_dir/import-qcow2-system.sh"
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/cloudos-boot-menu.sh" "$bin_dir/cloudos-boot-menu.sh"
