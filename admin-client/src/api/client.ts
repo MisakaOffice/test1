@@ -1,6 +1,7 @@
 import axios, { type AxiosInstance } from "axios";
 import type {
   Dashboard,
+  CommandResponse,
   Image,
   ImageVersion,
   LoginResponse,
@@ -47,11 +48,24 @@ export class TciApiClient {
   }
 
   async sendTerminalCommand(terminalId: number, type: string, payload: Record<string, unknown> = {}): Promise<number> {
-    const response = await this.http.post<{ task_id: number }>(`/api/terminals/${terminalId}/commands`, {
+    const response = await this.http.post<CommandResponse>(`/api/terminals/${terminalId}/commands`, {
       type,
       payload
     });
     return response.data.task_id;
+  }
+
+  async sendTerminalCommands(
+    terminalIds: number[],
+    type: string,
+    payload: Record<string, unknown> = {}
+  ): Promise<CommandResponse> {
+    const response = await this.http.post<CommandResponse>("/api/terminals/commands", {
+      terminal_ids: terminalIds,
+      type,
+      payload
+    });
+    return response.data;
   }
 
   async images(): Promise<Image[]> {

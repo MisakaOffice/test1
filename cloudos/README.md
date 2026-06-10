@@ -12,3 +12,132 @@ The MVP uses cloudos to:
 - keep diagnostics available when the guest OS cannot boot.
 
 The first real validation target is Windows 10 UEFI. Legacy BIOS, Windows 11, and Ubuntu LTS are planned after the initial materialization path is proven.
+
+## Phase 1: debuggable CloudOS skeleton
+
+Phase 1 keeps destructive actions disabled by default. It is intended to validate the CloudOS control flow before running on expendable test hardware.
+
+Expected runtime files:
+
+- `/etc/tci/cloudos-agent.json`: copied from `agent/cloudos-agent.example.json` and filled with the terminal token.
+- `/usr/local/bin/cloudos-agent.sh`: polls Server tasks and reports progress.
+- `/usr/local/bin/download-image.sh`: downloads qcow2 versions into the local cache and verifies SHA256 when provided.
+- `/usr/local/bin/materialize-windows10-uefi.sh`: validates and dry-runs the Windows 10 UEFI materialization flow.
+- `/etc/systemd/system/cloudos-agent.service`: starts the agent after networking.
+
+SSH debug access is intentionally explicit:
+
+```bash
+export TCI_SSH_DEBUG_USER=tci-debug
+export TCI_SSH_DEBUG_PASSWORD='change-this-before-use'
+./scripts/enable-ssh-debug.sh
+```
+
+Production hardening must change the debug password, restrict source networks, and disable SSH when classroom deployment no longer needs it.
+
+Materialization remains safe unless both conditions are true:
+
+```bash
+export DRY_RUN=0
+export TCI_ALLOW_DESTRUCTIVE=1
+```
+
+The first real write test should use a disposable Windows 10 UEFI test machine with a known target partition and recoverable image.
+
+## Local system import and boot selection
+
+CloudOS keeps imported systems under `/tci/systems`. A qcow2 image can be registered as a local bootable system without writing it to the runtime partition:
+
+```bash
+SOURCE_QCOW2=/tci/cache/windows10-office.qcow2 \
+SYSTEM_ID=windows10-office \
+SYSTEM_NAME='Windows 10 Office' \
+OS_TYPE=windows10 \
+BOOT_MODE=UEFI \
+SET_CURRENT=1 \
+./scripts/import-qcow2-system.sh
+```
+
+The import creates:
+
+- `/tci/systems/<system-id>/image.qcow2`
+- `/tci/systems/<system-id>/system.json`
+- `/tci/systems/current` when `SET_CURRENT=1`
+
+At CloudOS boot, `cloudos-boot-menu.sh` reads `/tci/systems`, lets the operator select a system with `whiptail` when multiple systems exist, then calls the Windows 10 UEFI materialization flow for the selected qcow2. It still obeys the materialization safety gates:
+
+```bash
+SYSTEMS_DIR=/tci/systems \
+RUNTIME_PARTITION=/dev/disk/by-label/TCI_RUNTIME \
+EFI_PARTITION=/dev/disk/by-label/TCI_EFI \
+DRY_RUN=1 \
+./scripts/cloudos-boot-menu.sh
+```
+
+To perform a real import-to-runtime write on expendable test hardware, both `DRY_RUN=0` and `TCI_ALLOW_DESTRUCTIVE=1` must be set. Without both values the script can select and validate a system but will not write the runtime partition.
+
+## Installer dry-run and staged install
+
+`installer/install-cloudos.sh` is the first-stage installer. It prints the partition plan, renders the CloudOS agent config, installs runtime scripts, and enables the CloudOS agent service. It does not automate real partitioning in phase 1.
+
+Dry-run on a target disk:
+
+```bash
+TARGET_DISK=/dev/sda \
+SERVER_URL=http://192.168.1.10:8080 \
+TERMINAL_TOKEN='replace-with-terminal-token' \
+DRY_RUN=1 \
+./installer/install-cloudos.sh
+```
+
+Stage files into a mounted root after manually preparing partitions:
+
+```bash
+TARGET_DISK=/dev/sda \
+INSTALL_ROOT=/mnt/cloudos-root \
+SERVER_URL=http://192.168.1.10:8080 \
+TERMINAL_TOKEN='replace-with-terminal-token' \
+RUNTIME_PARTITION=/dev/disk/by-label/TCI_RUNTIME \
+EFI_PARTITION=/dev/disk/by-label/TCI_EFI \
+SKIP_PARTITION=1 \
+DRY_RUN=0 \
+./installer/install-cloudos.sh
+```
+
+Enable SSH during install only with an explicit password:
+
+```bash
+SSH_ENABLED=1 \
+TCI_SSH_DEBUG_USER=tci-debug \
+TCI_SSH_DEBUG_PASSWORD='change-this-before-use' \
+./installer/install-cloudos.sh
+```
+
+Destructive partitioning remains blocked unless `DRY_RUN=0` and `TCI_ALLOW_DESTRUCTIVE=1` are both set. Even then, phase 1 exits before automatic partitioning and instructs the operator to prepare partitions manually, then rerun with `SKIP_PARTITION=1`.
+
+## Live ISO build
+
+CloudOS can be packaged as a Debian live ISO with `live-build`. Build it on a Debian machine or VM with `live-build` and `rsync` installed:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y live-build rsync
+./builder/build-live-iso.sh
+```
+
+The build script keeps generated files under `cloudos/build/` and writes the final ISO to:
+
+```text
+cloudos/output/cloudos-live-amd64.iso
+```
+
+The live ISO includes:
+
+- CloudOS scripts in `/usr/local/bin`
+- `/etc/tci/cloudos-agent.json` with placeholder server/token values
+- `cloudos-agent.service`
+- `cloudos-boot-menu.service`
+- SSH server packages for debug access
+- `qemu-utils`, `jq`, `whiptail`, partitioning tools, and diagnostics packages
+
+The included services still default to `DRY_RUN=1`; the ISO will not write a runtime system partition unless the operator explicitly changes the runtime environment and sets the destructive opt-in values.

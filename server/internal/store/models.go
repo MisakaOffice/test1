@@ -82,6 +82,8 @@ type TaskTarget struct {
 	ID           int64     `json:"id"`
 	TaskID       int64     `json:"task_id"`
 	TerminalID   int64     `json:"terminal_id"`
+	TerminalName string    `json:"terminal_name"`
+	TerminalIP   string    `json:"terminal_ip"`
 	Type         string    `json:"type"`
 	Status       string    `json:"status"`
 	Progress     int       `json:"progress"`

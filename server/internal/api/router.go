@@ -30,6 +30,7 @@ func NewRouter(st store.Store) *gin.Engine {
 
 	api.GET("/terminals", server.listTerminals)
 	api.GET("/terminals/:id", server.getTerminal)
+	api.POST("/terminals/commands", server.createTerminalCommands)
 	api.POST("/terminals/:id/commands", server.createTerminalCommand)
 
 	api.GET("/images", server.listImages)
@@ -119,7 +120,25 @@ func (s *Server) createTerminalCommand(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"task_id": taskID})
+	c.JSON(http.StatusOK, gin.H{"task_id": taskID, "target_count": 1})
+}
+
+func (s *Server) createTerminalCommands(c *gin.Context) {
+	var input struct {
+		TerminalIDs []int64        `json:"terminal_ids"`
+		Type        string         `json:"type"`
+		Payload     map[string]any `json:"payload"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+	taskID, err := s.store.CreateTask(input.Type, input.TerminalIDs, input.Payload)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"task_id": taskID, "target_count": len(input.TerminalIDs)})
 }
 
 func (s *Server) listImages(c *gin.Context) {
@@ -260,12 +279,12 @@ func (s *Server) agentTasks(c *gin.Context) {
 	response := make([]gin.H, 0, len(tasks))
 	for _, task := range tasks {
 		response = append(response, gin.H{
-			"id":          task.TaskID,
-			"target_id":   task.ID,
-			"type":        task.Type,
-			"status":      task.Status,
-			"progress":    task.Progress,
-			"stage":       task.Stage,
+			"id":           task.TaskID,
+			"target_id":    task.ID,
+			"type":         task.Type,
+			"status":       task.Status,
+			"progress":     task.Progress,
+			"stage":        task.Stage,
 			"payload_json": task.PayloadJSON,
 		})
 	}

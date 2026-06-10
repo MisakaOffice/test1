@@ -36,6 +36,7 @@ cloudos/cache/
 *.log
 .env
 .env.local
+.tmp/
 
 # Editor
 .vscode/

@@ -306,14 +306,18 @@ func (s *SQLiteStore) CreateTask(taskType string, terminalIDs []int64, payload m
 }
 
 func (s *SQLiteStore) ListTasks() []TaskTarget {
-	rows, err := s.db.Query(`SELECT id, task_id, terminal_id, type, status, progress, stage, error_code, error_message, payload_json, updated_at FROM task_targets ORDER BY id`)
+	rows, err := s.db.Query(`
+SELECT tt.id, tt.task_id, tt.terminal_id, COALESCE(t.name, ''), COALESCE(t.ip, ''), tt.type, tt.status, tt.progress, tt.stage, tt.error_code, tt.error_message, tt.payload_json, tt.updated_at
+FROM task_targets tt
+LEFT JOIN terminals t ON t.id = tt.terminal_id
+ORDER BY tt.id`)
 	if err != nil {
 		return nil
 	}
 	defer rows.Close()
 	var result []TaskTarget
 	for rows.Next() {
-		target, err := scanTaskTarget(rows)
+		target, err := scanTaskTargetWithTerminal(rows)
 		if err == nil {
 			result = append(result, target)
 		}
@@ -616,6 +620,30 @@ func scanTaskTarget(row scanner) (TaskTarget, error) {
 		&target.ID,
 		&target.TaskID,
 		&target.TerminalID,
+		&target.Type,
+		&target.Status,
+		&target.Progress,
+		&target.Stage,
+		&target.ErrorCode,
+		&target.ErrorMessage,
+		&target.PayloadJSON,
+		&updatedAt,
+	); err != nil {
+		return TaskTarget{}, err
+	}
+	target.UpdatedAt = parseTime(updatedAt)
+	return target, nil
+}
+
+func scanTaskTargetWithTerminal(row scanner) (TaskTarget, error) {
+	var target TaskTarget
+	var updatedAt string
+	if err := row.Scan(
+		&target.ID,
+		&target.TaskID,
+		&target.TerminalID,
+		&target.TerminalName,
+		&target.TerminalIP,
 		&target.Type,
 		&target.Status,
 		&target.Progress,

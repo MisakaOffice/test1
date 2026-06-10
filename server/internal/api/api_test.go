@@ -154,6 +154,78 @@ func TestAgentRegisterThenHeartbeatAndClaimTask(t *testing.T) {
 	}
 }
 
+func TestCreateBatchTerminalCommandCreatesOneTaskForMultipleTargets(t *testing.T) {
+	st := store.NewMemoryStore()
+	router := NewRouter(st)
+
+	first := registerTestTerminal(t, st, "pc-01", "00:11:22:33:44:01", "192.168.1.21")
+	second := registerTestTerminal(t, st, "pc-02", "00:11:22:33:44:02", "192.168.1.22")
+	payload := []byte(`{"terminal_ids":[` + strconv.FormatInt(first.ID, 10) + `,` + strconv.FormatInt(second.ID, 10) + `],"type":"reboot","payload":{"reason":"demo"}}`)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/terminals/commands", bytes.NewReader(payload))
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", res.Code, res.Body.String())
+	}
+	var body struct {
+		TaskID      int64 `json:"task_id"`
+		TargetCount int   `json:"target_count"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if body.TaskID == 0 || body.TargetCount != 2 {
+		t.Fatalf("unexpected response: %+v", body)
+	}
+
+	targets := st.ListTasks()
+	if len(targets) != 2 {
+		t.Fatalf("expected 2 targets, got %+v", targets)
+	}
+	for _, target := range targets {
+		if target.TaskID != body.TaskID || target.Type != "reboot" || target.Status != "pending" {
+			t.Fatalf("unexpected target: %+v", target)
+		}
+	}
+}
+
+func TestListTasksIncludesTerminalNameAndIP(t *testing.T) {
+	st := store.NewMemoryStore()
+	router := NewRouter(st)
+
+	terminal := registerTestTerminal(t, st, "teacher-pc", "00:11:22:33:44:77", "192.168.1.77")
+	taskID, err := st.CreateTask("restore_system", []int64{terminal.ID}, map[string]any{})
+	if err != nil {
+		t.Fatalf("create task: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/tasks", nil)
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+
+	if res.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", res.Code, res.Body.String())
+	}
+	var body []struct {
+		TaskID       int64  `json:"task_id"`
+		TerminalID   int64  `json:"terminal_id"`
+		TerminalName string `json:"terminal_name"`
+		TerminalIP   string `json:"terminal_ip"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if len(body) != 1 {
+		t.Fatalf("expected one task target, got %+v", body)
+	}
+	if body[0].TaskID != taskID || body[0].TerminalName != "teacher-pc" || body[0].TerminalIP != "192.168.1.77" {
+		t.Fatalf("unexpected task response: %+v", body[0])
+	}
+}
+
 func TestAgentImageDownloadSupportsHTTPRange(t *testing.T) {
 	st := store.NewMemoryStore()
 	router := NewRouter(st)
@@ -192,4 +264,23 @@ func TestAgentImageDownloadSupportsHTTPRange(t *testing.T) {
 	if res.Header().Get("Accept-Ranges") != "bytes" {
 		t.Fatalf("expected Accept-Ranges header, got %q", res.Header().Get("Accept-Ranges"))
 	}
+}
+
+func registerTestTerminal(t *testing.T, st store.Store, name string, mac string, ip string) store.Terminal {
+	t.Helper()
+	terminal, err := st.RegisterTerminal(store.RegisterTerminalInput{
+		Name:      name,
+		MAC:       mac,
+		IP:        ip,
+		Hostname:  name,
+		BootMode:  "UEFI",
+		AgentMode: "guest",
+		CPU:       "Simulated CPU",
+		Memory:    8 * 1024 * 1024 * 1024,
+		DiskSize:  256 * 1024 * 1024 * 1024,
+	})
+	if err != nil {
+		t.Fatalf("register terminal: %v", err)
+	}
+	return terminal
 }

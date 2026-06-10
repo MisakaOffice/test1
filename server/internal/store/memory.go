@@ -65,16 +65,16 @@ type TaskProgressInput struct {
 }
 
 type CreateImageInput struct {
-	Name          string `json:"name"`
-	OSType        string `json:"os_type"`
-	Description   string `json:"description"`
-	Version       string `json:"version"`
-	Format        string `json:"format"`
-	FilePath      string `json:"file_path"`
-	VirtualSize   int64  `json:"virtual_size"`
-	ActualSize    int64  `json:"actual_size"`
-	SHA256        string `json:"sha256"`
-	BootModes     string `json:"boot_modes"`
+	Name           string `json:"name"`
+	OSType         string `json:"os_type"`
+	Description    string `json:"description"`
+	Version        string `json:"version"`
+	Format         string `json:"format"`
+	FilePath       string `json:"file_path"`
+	VirtualSize    int64  `json:"virtual_size"`
+	ActualSize     int64  `json:"actual_size"`
+	SHA256         string `json:"sha256"`
+	BootModes      string `json:"boot_modes"`
 	PartitionTable string `json:"partition_table"`
 }
 
@@ -278,6 +278,10 @@ func (s *MemoryStore) ListTasks() []TaskTarget {
 	defer s.mu.Unlock()
 	result := make([]TaskTarget, 0, len(s.taskTargets))
 	for _, target := range s.taskTargets {
+		if terminal, ok := s.terminals[target.TerminalID]; ok {
+			target.TerminalName = terminal.Name
+			target.TerminalIP = terminal.IP
+		}
 		result = append(result, target)
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })

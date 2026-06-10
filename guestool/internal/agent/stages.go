@@ -16,10 +16,26 @@ func StagesForTask(task Task) []StageProgress {
 			{Stage: "verifying", Progress: 75},
 			{Stage: "completed", Progress: 100, Status: "succeeded"},
 		}
-	default:
+	case "reboot":
 		return []StageProgress{
 			{Stage: "preparing", Progress: 35},
 			{Stage: "rebooting", Progress: 100, Status: "succeeded"},
+		}
+	case "shutdown":
+		return []StageProgress{
+			{Stage: "preparing", Progress: 35},
+			{Stage: "shutting_down", Progress: 100, Status: "succeeded"},
+		}
+	case "enter_cloudos":
+		return []StageProgress{
+			{Stage: "preparing", Progress: 30},
+			{Stage: "setting_next_boot", Progress: 70},
+			{Stage: "entering_cloudos", Progress: 100, Status: "succeeded"},
+		}
+	default:
+		return []StageProgress{
+			{Stage: "preparing", Progress: 50},
+			{Stage: "completed", Progress: 100, Status: "succeeded"},
 		}
 	}
 }

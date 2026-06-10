@@ -4,5 +4,9 @@
   "terminal_token": "",
   "agent_mode": "cloudos",
   "cache_dir": "/tci/cache",
-  "log_dir": "/tci/logs"
+  "log_dir": "/tci/logs",
+  "runtime_partition": "/dev/disk/by-label/TCI_RUNTIME",
+  "efi_partition": "/dev/disk/by-label/TCI_EFI",
+  "ssh_enabled": true,
+  "ssh_debug_user": "tci-debug"
 }

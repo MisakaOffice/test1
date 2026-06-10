@@ -1,0 +1,125 @@
+$ErrorActionPreference = "Stop"
+
+$root = Resolve-Path (Join-Path $PSScriptRoot "..")
+
+function Read-Text($relativePath) {
+  Get-Content -Encoding UTF8 -Raw (Join-Path $root $relativePath)
+}
+
+function Assert-Contains($text, $needle, $message) {
+  if (-not $text.Contains($needle)) {
+    throw $message
+  }
+}
+
+function Assert-PathExists($relativePath) {
+  $path = Join-Path $root $relativePath
+  if (-not (Test-Path $path)) {
+    throw "Expected $relativePath to exist"
+  }
+}
+
+$config = Get-Content -Encoding UTF8 -Raw (Join-Path $root "agent\cloudos-agent.example.json") | ConvertFrom-Json
+foreach ($field in @("server_url", "terminal_id", "terminal_token", "agent_mode", "cache_dir", "log_dir", "runtime_partition", "efi_partition", "ssh_enabled", "ssh_debug_user")) {
+  if (-not ($config.PSObject.Properties.Name -contains $field)) {
+    throw "cloudos-agent.example.json missing field: $field"
+  }
+}
+
+Assert-PathExists "scripts\cloudos-agent.sh"
+Assert-PathExists "scripts\download-image.sh"
+Assert-PathExists "scripts\enable-ssh-debug.sh"
+Assert-PathExists "scripts\import-qcow2-system.sh"
+Assert-PathExists "scripts\cloudos-boot-menu.sh"
+Assert-PathExists "systemd\cloudos-agent.service"
+Assert-PathExists "systemd\cloudos-boot-menu.service"
+Assert-PathExists "builder\build-live-iso.sh"
+Assert-PathExists "builder\config\package-lists\tci-cloudos.list.chroot"
+Assert-PathExists "builder\config\includes.chroot\usr\local\bin\cloudos-agent.sh"
+Assert-PathExists "builder\config\includes.chroot\usr\local\bin\cloudos-boot-menu.sh"
+Assert-PathExists "builder\config\includes.chroot\usr\local\bin\import-qcow2-system.sh"
+Assert-PathExists "builder\config\includes.chroot\etc\systemd\system\cloudos-agent.service"
+Assert-PathExists "builder\config\includes.chroot\etc\systemd\system\cloudos-boot-menu.service"
+Assert-PathExists "builder\config\includes.chroot\etc\tci\cloudos-agent.json"
+Assert-PathExists "builder\config\hooks\live\0100-enable-tci-services.hook.chroot"
+
+$agent = Read-Text "scripts\cloudos-agent.sh"
+Assert-Contains $agent "poll_tasks" "cloudos-agent.sh must poll tasks"
+Assert-Contains $agent "/api/agent/heartbeat" "cloudos-agent.sh must report heartbeat"
+Assert-Contains $agent "restore_system" "cloudos-agent.sh must route restore_system tasks"
+Assert-Contains $agent "predownload_image" "cloudos-agent.sh must route predownload_image tasks"
+
+$download = Read-Text "scripts\download-image.sh"
+Assert-Contains $download "curl -fL" "download-image.sh must use curl with failure handling"
+Assert-Contains $download "sha256sum -c" "download-image.sh must verify SHA256"
+Assert-Contains $download "Range" "download-image.sh must preserve resumable download intent"
+
+$ssh = Read-Text "scripts\enable-ssh-debug.sh"
+Assert-Contains $ssh "openssh-server" "enable-ssh-debug.sh must install or enable openssh-server"
+Assert-Contains $ssh "TCI_SSH_DEBUG_PASSWORD" "enable-ssh-debug.sh must require an explicit debug password"
+Assert-Contains $ssh "PRODUCTION_HARDENING_REQUIRED" "enable-ssh-debug.sh must warn about production hardening"
+
+$materialize = Read-Text "scripts\materialize-windows10-uefi.sh"
+Assert-Contains $materialize 'DRY_RUN="${DRY_RUN:-1}"' "materialize script must default to DRY_RUN=1"
+Assert-Contains $materialize 'TCI_ALLOW_DESTRUCTIVE="${TCI_ALLOW_DESTRUCTIVE:-0}"' "materialize script must require destructive opt-in"
+Assert-Contains $materialize "refusing destructive write" "materialize script must refuse destructive writes without opt-in"
+Assert-Contains $materialize "qemu-img convert -p -O raw" "materialize script must keep qemu-img raw conversion path"
+
+$importer = Read-Text "scripts\import-qcow2-system.sh"
+Assert-Contains $importer 'SYSTEMS_DIR="${SYSTEMS_DIR:-/tci/systems}"' "importer must default to /tci/systems"
+Assert-Contains $importer "qemu-img info" "importer must inspect qcow2 metadata"
+Assert-Contains $importer "sha256sum" "importer must calculate or verify sha256"
+Assert-Contains $importer "system.json" "importer must write system metadata"
+Assert-Contains $importer "current" "importer must maintain a current system pointer"
+Assert-Contains $importer "current-system" "importer must maintain a file-based current system pointer"
+
+$bootMenu = Read-Text "scripts\cloudos-boot-menu.sh"
+Assert-Contains $bootMenu 'SYSTEMS_DIR="${SYSTEMS_DIR:-/tci/systems}"' "boot menu must read local system directory"
+Assert-Contains $bootMenu "materialize-windows10-uefi.sh" "boot menu must materialize selected Windows qcow2"
+Assert-Contains $bootMenu "whiptail" "boot menu must support a boot selection UI"
+Assert-Contains $bootMenu "select_system" "boot menu must expose selection function"
+Assert-Contains $bootMenu "DRY_RUN" "boot menu must preserve dry-run safety"
+Assert-Contains $bootMenu "current-system" "boot menu must read file-based current system pointer"
+
+$installer = Read-Text "installer\install-cloudos.sh"
+Assert-Contains $installer 'TCI_ALLOW_DESTRUCTIVE="${TCI_ALLOW_DESTRUCTIVE:-0}"' "installer must require destructive opt-in"
+Assert-Contains $installer "render_agent_config" "installer must render cloudos-agent.json"
+Assert-Contains $installer "install_runtime_files" "installer must install runtime scripts and systemd unit"
+Assert-Contains $installer "/etc/tci/cloudos-agent.json" "installer must target /etc/tci/cloudos-agent.json"
+Assert-Contains $installer "target_path /usr/local/bin" "installer must target /usr/local/bin for runtime scripts"
+Assert-Contains $installer '$bin_dir/cloudos-agent.sh' "installer must install cloudos-agent.sh"
+Assert-Contains $installer '$bin_dir/import-qcow2-system.sh' "installer must install import-qcow2-system.sh"
+Assert-Contains $installer '$bin_dir/cloudos-boot-menu.sh' "installer must install cloudos-boot-menu.sh"
+Assert-Contains $installer "systemctl enable cloudos-agent.service" "installer must enable cloudos agent service"
+Assert-Contains $installer "systemctl enable cloudos-boot-menu.service" "installer must enable cloudos boot menu service"
+Assert-Contains $installer "enable-ssh-debug.sh" "installer must include SSH debug enablement path"
+Assert-Contains $installer "refusing destructive partitioning" "installer must refuse partitioning without opt-in"
+
+$readme = Read-Text "README.md"
+Assert-Contains $readme "install-cloudos.sh" "README must document cloudos installer usage"
+Assert-Contains $readme "SKIP_PARTITION=1" "README must document staged/manual partition install path"
+Assert-Contains $readme "TCI_ALLOW_DESTRUCTIVE=1" "README must document destructive opt-in"
+Assert-Contains $readme "import-qcow2-system.sh" "README must document qcow2 system import"
+Assert-Contains $readme "cloudos-boot-menu.sh" "README must document boot menu"
+Assert-Contains $readme "build-live-iso.sh" "README must document live ISO build"
+
+$packageList = Read-Text "builder\config\package-lists\tci-cloudos.list.chroot"
+foreach ($package in @("curl", "jq", "openssh-server", "qemu-utils", "whiptail", "parted", "efibootmgr", "ntfs-3g")) {
+  Assert-Contains $packageList $package "live ISO package list must include $package"
+}
+
+$liveBuilder = Read-Text "builder\build-live-iso.sh"
+Assert-Contains $liveBuilder "lb config" "build-live-iso.sh must configure live-build"
+Assert-Contains $liveBuilder "lb build" "build-live-iso.sh must run live-build"
+Assert-Contains $liveBuilder "cloudos/output" "build-live-iso.sh must keep output under cloudos/output"
+
+$serviceHook = Read-Text "builder\config\hooks\live\0100-enable-tci-services.hook.chroot"
+Assert-Contains $serviceHook "systemctl enable cloudos-agent.service" "live hook must enable cloudos-agent.service"
+Assert-Contains $serviceHook "systemctl enable cloudos-boot-menu.service" "live hook must enable cloudos-boot-menu.service"
+Assert-Contains $serviceHook "systemctl enable ssh" "live hook must enable ssh service"
+
+$installHook = Read-Text "builder\config\hooks\live\0100-install-tci-files.hook.chroot"
+Assert-Contains $installHook "/tci/cache /tci/logs /tci/systems" "live hook must create TCI runtime directories"
+Assert-Contains $installHook "chmod 0755" "live hook must make TCI scripts executable"
+
+Write-Host "cloudos contract checks passed"

@@ -10,6 +10,11 @@ export interface Dashboard {
   image_count: number;
 }
 
+export interface CommandResponse {
+  task_id: number;
+  target_count: number;
+}
+
 export interface Terminal {
   id: number;
   name: string;
@@ -66,6 +71,8 @@ export interface TaskTarget {
   id: number;
   task_id: number;
   terminal_id: number;
+  terminal_name: string;
+  terminal_ip: string;
   type: string;
   status: string;
   progress: number;
