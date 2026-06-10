@@ -17,6 +17,7 @@ SSH_ENABLED="${SSH_ENABLED:-1}"
 TCI_SSH_DEBUG_USER="${TCI_SSH_DEBUG_USER:-tci-debug}"
 TCI_SSH_DEBUG_PASSWORD="${TCI_SSH_DEBUG_PASSWORD:-}"
 SKIP_PARTITION="${SKIP_PARTITION:-0}"
+POST_MATERIALIZE_ACTION="${POST_MATERIALIZE_ACTION:-reboot}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CLOUDOS_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -113,6 +114,25 @@ JSON
   chmod 0600 "$config_path"
 }
 
+render_boot_config() {
+  local config_dir config_path
+  config_dir="$(target_path /etc/default)"
+  config_path="$(target_path /etc/default/tci-cloudos-boot)"
+  run_or_echo mkdir -p "$config_dir"
+  if [[ "$DRY_RUN" == "1" ]]; then
+    echo "DRY-RUN: render $config_path"
+    return
+  fi
+  cat > "$config_path" <<ENV
+SYSTEMS_DIR=/tci/systems
+TARGET_DISK=$TARGET_DISK
+DRY_RUN=$DRY_RUN
+TCI_ALLOW_DESTRUCTIVE=$TCI_ALLOW_DESTRUCTIVE
+POST_MATERIALIZE_ACTION=$POST_MATERIALIZE_ACTION
+ENV
+  chmod 0644 "$config_path"
+}
+
 install_runtime_files() {
   local bin_dir systemd_dir
   bin_dir="$(target_path /usr/local/bin)"
@@ -122,6 +142,7 @@ install_runtime_files() {
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/download-image.sh" "$bin_dir/download-image.sh"
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/import-qcow2-system.sh" "$bin_dir/import-qcow2-system.sh"
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/cloudos-boot-menu.sh" "$bin_dir/cloudos-boot-menu.sh"
+  run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/materialize-disk-image.sh" "$bin_dir/materialize-disk-image.sh"
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/materialize-windows10-uefi.sh" "$bin_dir/materialize-windows10-uefi.sh"
   run_or_echo install -m 0755 "$CLOUDOS_ROOT/scripts/enable-ssh-debug.sh" "$bin_dir/enable-ssh-debug.sh"
   run_or_echo install -m 0644 "$CLOUDOS_ROOT/systemd/cloudos-agent.service" "$systemd_dir/cloudos-agent.service"
@@ -157,6 +178,7 @@ main() {
   plan_partitions
   partition_disk
   render_agent_config
+  render_boot_config
   install_runtime_files
   enable_services
   echo "cloudos installer completed"

@@ -7,7 +7,7 @@ The MVP uses cloudos to:
 - register the terminal with TCI Server;
 - keep terminal credentials;
 - download and verify qcow2 images;
-- materialize qcow2 images onto the local system partition;
+- materialize qcow2 images onto the local disk or a compatibility runtime partition;
 - repair Windows 10 UEFI boot entries for the first validation path;
 - keep diagnostics available when the guest OS cannot boot.
 
@@ -22,7 +22,8 @@ Expected runtime files:
 - `/etc/tci/cloudos-agent.json`: copied from `agent/cloudos-agent.example.json` and filled with the terminal token.
 - `/usr/local/bin/cloudos-agent.sh`: polls Server tasks and reports progress.
 - `/usr/local/bin/download-image.sh`: downloads qcow2 versions into the local cache and verifies SHA256 when provided.
-- `/usr/local/bin/materialize-windows10-uefi.sh`: validates and dry-runs the Windows 10 UEFI materialization flow.
+- `/usr/local/bin/materialize-disk-image.sh`: writes a whole-disk qcow2 image to a target disk after destructive opt-in.
+- `/usr/local/bin/materialize-windows10-uefi.sh`: validates and dry-runs the Windows 10 UEFI partition materialization flow.
 - `/etc/systemd/system/cloudos-agent.service`: starts the agent after networking.
 
 SSH debug access is intentionally explicit:
@@ -42,7 +43,7 @@ export DRY_RUN=0
 export TCI_ALLOW_DESTRUCTIVE=1
 ```
 
-The first real write test should use a disposable Windows 10 UEFI test machine with a known target partition and recoverable image.
+The first real write test should use disposable test hardware with a known target disk and recoverable image.
 
 ## Local system import and boot selection
 
@@ -54,6 +55,7 @@ SYSTEM_ID=windows10-office \
 SYSTEM_NAME='Windows 10 Office' \
 OS_TYPE=windows10 \
 BOOT_MODE=UEFI \
+MATERIALIZATION_MODE=disk \
 SET_CURRENT=1 \
 ./scripts/import-qcow2-system.sh
 ```
@@ -64,17 +66,31 @@ The import creates:
 - `/tci/systems/<system-id>/system.json`
 - `/tci/systems/current` when `SET_CURRENT=1`
 
-At CloudOS boot, `cloudos-boot-menu.sh` reads `/tci/systems`, lets the operator select a system with `whiptail` when multiple systems exist, then calls the Windows 10 UEFI materialization flow for the selected qcow2. It still obeys the materialization safety gates:
+At CloudOS boot, `cloudos-boot-menu.sh` reads `/tci/systems`, lets the operator select a system with `whiptail` when multiple systems exist, then materializes the selected qcow2. The default `MATERIALIZATION_MODE=disk` treats the qcow2 as a whole-disk image, writes it to `TARGET_DISK`, and can reboot into the materialized system after a successful write. It still obeys the materialization safety gates:
 
 ```bash
 SYSTEMS_DIR=/tci/systems \
-RUNTIME_PARTITION=/dev/disk/by-label/TCI_RUNTIME \
-EFI_PARTITION=/dev/disk/by-label/TCI_EFI \
+TARGET_DISK=/dev/sda \
 DRY_RUN=1 \
 ./scripts/cloudos-boot-menu.sh
 ```
 
-To perform a real import-to-runtime write on expendable test hardware, both `DRY_RUN=0` and `TCI_ALLOW_DESTRUCTIVE=1` must be set. Without both values the script can select and validate a system but will not write the runtime partition.
+To perform a real whole-disk write on expendable test hardware, both `DRY_RUN=0` and `TCI_ALLOW_DESTRUCTIVE=1` must be set. Without both values the script can select and validate a system but will not write the target disk.
+
+To enter the materialized system automatically after writing:
+
+```bash
+SYSTEMS_DIR=/tci/systems \
+TARGET_DISK=/dev/sda \
+DRY_RUN=0 \
+TCI_ALLOW_DESTRUCTIVE=1 \
+POST_MATERIALIZE_ACTION=reboot \
+./scripts/cloudos-boot-menu.sh
+```
+
+The `POST_MATERIALIZE_ACTION=reboot` path runs `sync` and then `systemctl reboot`. In `DRY_RUN=1`, the action is logged but skipped.
+
+The older Windows 10 UEFI partition flow remains available by importing a system with `MATERIALIZATION_MODE=partition` and setting `RUNTIME_PARTITION` plus `EFI_PARTITION`.
 
 ## Installer dry-run and staged install
 
@@ -141,3 +157,4 @@ The live ISO includes:
 - `qemu-utils`, `jq`, `whiptail`, partitioning tools, and diagnostics packages
 
 The included services still default to `DRY_RUN=1`; the ISO will not write a runtime system partition unless the operator explicitly changes the runtime environment and sets the destructive opt-in values.
+`cloudos-boot-menu.service` is configured with `POST_MATERIALIZE_ACTION=reboot`, so once `DRY_RUN=0`, `TCI_ALLOW_DESTRUCTIVE=1`, and a valid `TARGET_DISK` are provided, a successful whole-disk materialization will reboot into the target system instead of leaving the machine in CloudOS.

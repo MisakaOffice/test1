@@ -24,6 +24,7 @@ install -m 0755 "$CLOUDOS_ROOT/scripts/cloudos-agent.sh" "$INCLUDES_DIR/usr/loca
 install -m 0755 "$CLOUDOS_ROOT/scripts/cloudos-boot-menu.sh" "$INCLUDES_DIR/usr/local/bin/cloudos-boot-menu.sh"
 install -m 0755 "$CLOUDOS_ROOT/scripts/import-qcow2-system.sh" "$INCLUDES_DIR/usr/local/bin/import-qcow2-system.sh"
 install -m 0755 "$CLOUDOS_ROOT/scripts/download-image.sh" "$INCLUDES_DIR/usr/local/bin/download-image.sh"
+install -m 0755 "$CLOUDOS_ROOT/scripts/materialize-disk-image.sh" "$INCLUDES_DIR/usr/local/bin/materialize-disk-image.sh"
 install -m 0755 "$CLOUDOS_ROOT/scripts/materialize-windows10-uefi.sh" "$INCLUDES_DIR/usr/local/bin/materialize-windows10-uefi.sh"
 install -m 0755 "$CLOUDOS_ROOT/scripts/enable-ssh-debug.sh" "$INCLUDES_DIR/usr/local/bin/enable-ssh-debug.sh"
 install -m 0644 "$CLOUDOS_ROOT/systemd/cloudos-agent.service" "$INCLUDES_DIR/etc/systemd/system/cloudos-agent.service"

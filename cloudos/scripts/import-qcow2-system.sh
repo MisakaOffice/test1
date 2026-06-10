@@ -7,6 +7,7 @@ SYSTEM_ID="${SYSTEM_ID:-}"
 SYSTEM_NAME="${SYSTEM_NAME:-}"
 OS_TYPE="${OS_TYPE:-windows10}"
 BOOT_MODE="${BOOT_MODE:-UEFI}"
+MATERIALIZATION_MODE="${MATERIALIZATION_MODE:-disk}"
 SHA256="${SHA256:-}"
 SET_CURRENT="${SET_CURRENT:-1}"
 
@@ -71,6 +72,7 @@ cat > "$metadata_path" <<JSON
   "name": "$SYSTEM_NAME",
   "os_type": "$OS_TYPE",
   "boot_mode": "$BOOT_MODE",
+  "materialization_mode": "$MATERIALIZATION_MODE",
   "image_path": "$target_image",
   "sha256": "$calculated_sha256",
   "imported_at": "$(date -Is)"
