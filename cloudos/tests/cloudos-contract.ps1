@@ -12,6 +12,12 @@ function Assert-Contains($text, $needle, $message) {
   }
 }
 
+function Assert-NotContains($text, $needle, $message) {
+  if ($text.Contains($needle)) {
+    throw $message
+  }
+}
+
 function Assert-PathExists($relativePath) {
   $path = Join-Path $root $relativePath
   if (-not (Test-Path $path)) {
@@ -96,6 +102,7 @@ Assert-Contains $qemuLauncher "-nographic" "qemu launcher must run on the firstb
 
 $importer = Read-Text "scripts\import-qcow2-system.sh"
 Assert-Contains $importer 'SYSTEMS_DIR="${SYSTEMS_DIR:-/tci/systems}"' "importer must default to /tci/systems"
+Assert-Contains $importer 'MATERIALIZATION_MODE="${MATERIALIZATION_MODE:-qemu}"' "importer must default to qemu mode"
 Assert-Contains $importer "qemu-img info" "importer must inspect qcow2 metadata"
 Assert-Contains $importer "sha256sum" "importer must calculate or verify sha256"
 Assert-Contains $importer "system.json" "importer must write system metadata"
@@ -105,20 +112,20 @@ Assert-Contains $importer "current-system" "importer must maintain a file-based 
 
 $bootMenu = Read-Text "scripts\cloudos-boot-menu.sh"
 Assert-Contains $bootMenu 'SYSTEMS_DIR="${SYSTEMS_DIR:-/tci/systems}"' "boot menu must read local system directory"
-Assert-Contains $bootMenu 'TARGET_DISK="${TARGET_DISK:-}"' "boot menu must accept whole-disk materialization target"
 Assert-Contains $bootMenu 'SELECT_SYSTEM_ID="${SELECT_SYSTEM_ID:-}"' "boot menu must allow non-interactive system selection"
-Assert-Contains $bootMenu 'POST_MATERIALIZE_ACTION="${POST_MATERIALIZE_ACTION:-none}"' "boot menu must support a post-materialize action"
 Assert-Contains $bootMenu "materialization_mode" "boot menu must read materialization mode metadata"
+Assert-Contains $bootMenu "list_qemu_system_ids" "boot menu must list only qemu systems"
 Assert-Contains $bootMenu "qemu:*)" "boot menu must support qemu mode for direct qcow2 launch"
 Assert-Contains $bootMenu "launch-qcow2-qemu.sh" "boot menu must launch qemu for qemu mode"
 Assert-Contains $bootMenu 'BOOT_MODE="$boot_mode"' "boot menu must pass selected boot mode to qemu launcher"
-Assert-Contains $bootMenu "materialize-disk-image.sh" "boot menu must support whole-disk image materialization"
-Assert-Contains $bootMenu "materialize-windows10-uefi.sh" "boot menu must materialize selected Windows qcow2"
-Assert-Contains $bootMenu "systemctl reboot" "boot menu must be able to reboot after materialization"
+Assert-Contains $bootMenu "preferred_qemu_system" "boot menu fallback must choose only qemu systems"
+Assert-NotContains $bootMenu "materialize-disk-image.sh" "boot menu must not call whole-disk materialization"
+Assert-NotContains $bootMenu "materialize-windows10-uefi.sh" "boot menu must not call partition materialization"
+Assert-NotContains $bootMenu "post_materialize" "boot menu must not run post-materialize actions in qemu-only mode"
+Assert-NotContains $bootMenu "systemctl reboot" "boot menu must not reboot after qemu guest exits"
 Assert-Contains $bootMenu "whiptail" "boot menu must support a boot selection UI"
 Assert-Contains $bootMenu "select_system" "boot menu must expose selection function"
-Assert-Contains $bootMenu "DRY_RUN" "boot menu must preserve dry-run safety"
-Assert-Contains $bootMenu "current-system" "boot menu must read file-based current system pointer"
+Assert-NotContains $bootMenu "DRY_RUN" "boot menu must not expose materialization dry-run flags"
 
 $bootCtl = Read-Text "scripts\tci-bootctl.sh"
 Assert-Contains $bootCtl 'MANIFEST_PATH="${MANIFEST_PATH:-/tci/boot/manifest.json}"' "tci-bootctl must default to /tci/boot/manifest.json"
@@ -163,7 +170,7 @@ Assert-Contains $readme "SKIP_PARTITION=1" "README must document staged/manual p
 Assert-Contains $readme "TCI_ALLOW_DESTRUCTIVE=1" "README must document destructive opt-in"
 Assert-Contains $readme "import-qcow2-system.sh" "README must document qcow2 system import"
 Assert-Contains $readme "cloudos-boot-menu.sh" "README must document boot menu"
-Assert-Contains $readme "POST_MATERIALIZE_ACTION=reboot" "README must document rebooting into materialized systems"
+Assert-Contains $readme "qemu-only" "README must document qemu-only boot menu behavior"
 Assert-Contains $readme "tci-bootctl.sh" "README must document the TCI boot control utility"
 Assert-Contains $readme "manifest.json" "README must document the boot manifest"
 Assert-Contains $readme "systemd-boot" "README must document the systemd-boot transition path"
@@ -194,7 +201,7 @@ Assert-Contains $serviceHook "systemctl enable ssh" "live hook must enable ssh s
 
 $bootMenuService = Read-Text "systemd\cloudos-boot-menu.service"
 Assert-Contains $bootMenuService "EnvironmentFile=-/etc/default/tci-cloudos-boot" "boot menu service must load an override environment file"
-Assert-Contains $bootMenuService "POST_MATERIALIZE_ACTION=reboot" "boot menu service must default to reboot after successful materialization"
+Assert-NotContains $bootMenuService "POST_MATERIALIZE_ACTION" "boot menu service must not configure post-materialize actions"
 Assert-Contains $bootMenuService "Conflicts=getty@tty1.service" "boot menu service must take over tty1 before login"
 Assert-Contains $bootMenuService "TTYPath=/dev/tty1" "boot menu service must bind to tty1"
 Assert-Contains $bootMenuService "StandardInput=tty-force" "boot menu service must force tty input for firstboot UI"

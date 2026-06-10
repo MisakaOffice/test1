@@ -8,8 +8,6 @@ Before=getty@tty1.service
 [Service]
 Type=oneshot
 Environment=SYSTEMS_DIR=/tci/systems
-Environment=DRY_RUN=1
-Environment=POST_MATERIALIZE_ACTION=reboot
 EnvironmentFile=-/etc/default/tci-cloudos-boot
 ExecStart=/usr/local/bin/cloudos-firstboot-ui.sh
 TTYPath=/dev/tty1

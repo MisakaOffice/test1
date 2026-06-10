@@ -3,21 +3,9 @@ set -euo pipefail
 
 SYSTEMS_DIR="${SYSTEMS_DIR:-/tci/systems}"
 SELECT_SYSTEM_ID="${SELECT_SYSTEM_ID:-}"
-TARGET_DISK="${TARGET_DISK:-}"
-RUNTIME_PARTITION="${RUNTIME_PARTITION:-/dev/disk/by-label/TCI_RUNTIME}"
-EFI_PARTITION="${EFI_PARTITION:-/dev/disk/by-label/TCI_EFI}"
-DRY_RUN="${DRY_RUN:-1}"
-TCI_ALLOW_DESTRUCTIVE="${TCI_ALLOW_DESTRUCTIVE:-0}"
 DEFAULT_TIMEOUT="${DEFAULT_TIMEOUT:-10}"
-POST_MATERIALIZE_ACTION="${POST_MATERIALIZE_ACTION:-none}"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
-list_system_ids() {
-  find "$SYSTEMS_DIR" -mindepth 2 -maxdepth 2 -name system.json -printf '%h\n' 2>/dev/null |
-    while read -r dir; do basename "$dir"; done |
-    sort
-}
 
 system_value() {
   local metadata="$1"
@@ -25,12 +13,69 @@ system_value() {
   jq -r "$filter // empty" "$metadata"
 }
 
+list_qemu_system_ids() {
+  find "$SYSTEMS_DIR" -mindepth 2 -maxdepth 2 -name system.json -printf '%h\n' 2>/dev/null |
+    while read -r dir; do
+      local metadata mode
+      metadata="$dir/system.json"
+      mode="$(system_value "$metadata" '.materialization_mode')"
+      if [[ "$mode" == "qemu" ]]; then
+        basename "$dir"
+      fi
+    done |
+    sort
+}
+
+require_qemu_system() {
+  local system_id="$1"
+  local metadata mode
+  metadata="$SYSTEMS_DIR/$system_id/system.json"
+  if [[ ! -f "$metadata" ]]; then
+    echo "selected system not found: $system_id" >&2
+    exit 2
+  fi
+  mode="$(system_value "$metadata" '.materialization_mode')"
+  if [[ "$mode" != "qemu" ]]; then
+    echo "selected system is not qemu mode: $system_id ($mode)" >&2
+    exit 4
+  fi
+}
+
+is_qemu_system_id() {
+  local candidate="$1"
+  local id
+  while read -r id; do
+    if [[ "$id" == "$candidate" ]]; then
+      return 0
+    fi
+  done < <(list_qemu_system_ids)
+  return 1
+}
+
+preferred_qemu_system() {
+  local id
+  if [[ -f "$SYSTEMS_DIR/current-system" ]]; then
+    id="$(head -n 1 "$SYSTEMS_DIR/current-system")"
+    if is_qemu_system_id "$id"; then
+      echo "$id"
+      return
+    fi
+  fi
+
+  if [[ -L "$SYSTEMS_DIR/current" ]]; then
+    id="$(basename "$(readlink "$SYSTEMS_DIR/current")")"
+    if is_qemu_system_id "$id"; then
+      echo "$id"
+      return
+    fi
+  fi
+
+  list_qemu_system_ids | head -n 1
+}
+
 select_system() {
   if [[ -n "$SELECT_SYSTEM_ID" ]]; then
-    if [[ ! -f "$SYSTEMS_DIR/$SELECT_SYSTEM_ID/system.json" ]]; then
-      echo "selected system not found: $SELECT_SYSTEM_ID" >&2
-      exit 2
-    fi
+    require_qemu_system "$SELECT_SYSTEM_ID"
     echo "$SELECT_SYSTEM_ID"
     return
   fi
@@ -39,10 +84,10 @@ select_system() {
   local id
   while read -r id; do
     [[ -n "$id" ]] && ids+=("$id")
-  done < <(list_system_ids)
+  done < <(list_qemu_system_ids)
 
   if [[ "${#ids[@]}" -eq 0 ]]; then
-    echo "no imported systems found under $SYSTEMS_DIR" >&2
+    echo "no qemu systems found under $SYSTEMS_DIR" >&2
     exit 2
   fi
 
@@ -64,20 +109,10 @@ select_system() {
     return
   fi
 
-  if [[ -f "$SYSTEMS_DIR/current-system" ]]; then
-    head -n 1 "$SYSTEMS_DIR/current-system"
-    return
-  fi
-
-  if [[ -L "$SYSTEMS_DIR/current" ]]; then
-    basename "$(readlink "$SYSTEMS_DIR/current")"
-    return
-  fi
-
-  echo "${ids[0]}"
+  preferred_qemu_system
 }
 
-materialize_selected_system() {
+launch_selected_system() {
   local system_id="$1"
   local metadata image_path os_type boot_mode materialization_mode sha256
   metadata="$SYSTEMS_DIR/$system_id/system.json"
@@ -91,9 +126,6 @@ materialize_selected_system() {
   boot_mode="$(system_value "$metadata" '.boot_mode')"
   materialization_mode="$(system_value "$metadata" '.materialization_mode')"
   sha256="$(system_value "$metadata" '.sha256')"
-  if [[ -z "$materialization_mode" ]]; then
-    materialization_mode="disk"
-  fi
 
   if [[ ! -f "$image_path" ]]; then
     echo "system image not found: $image_path" >&2
@@ -110,51 +142,9 @@ materialize_selected_system() {
       BOOT_MODE="$boot_mode" \
       "$script_dir/launch-qcow2-qemu.sh"
       ;;
-    disk:*)
-      IMAGE_PATH="$image_path" \
-      TARGET_DISK="$TARGET_DISK" \
-      DRY_RUN="$DRY_RUN" \
-      TCI_ALLOW_DESTRUCTIVE="$TCI_ALLOW_DESTRUCTIVE" \
-      "$script_dir/materialize-disk-image.sh"
-      ;;
-    partition:windows10:UEFI|partition:windows11:UEFI)
-      IMAGE_PATH="$image_path" \
-      TARGET_PARTITION="$RUNTIME_PARTITION" \
-      EFI_PARTITION="$EFI_PARTITION" \
-      DRY_RUN="$DRY_RUN" \
-      TCI_ALLOW_DESTRUCTIVE="$TCI_ALLOW_DESTRUCTIVE" \
-      "$script_dir/materialize-windows10-uefi.sh"
-      ;;
     *)
-      echo "unsupported system boot path: materialization_mode=$materialization_mode os_type=$os_type boot_mode=$boot_mode" >&2
+      echo "unsupported qemu-only boot path: materialization_mode=$materialization_mode os_type=$os_type boot_mode=$boot_mode" >&2
       exit 4
-      ;;
-  esac
-}
-
-post_materialize() {
-  local action="$1"
-  if [[ "$DRY_RUN" == "1" ]]; then
-    echo "dry run enabled; post materialize action skipped: $action"
-    return
-  fi
-
-  sync
-  case "$action" in
-    none|"")
-      echo "post materialize action: none"
-      ;;
-    reboot)
-      echo "post materialize action: reboot"
-      systemctl reboot
-      ;;
-    poweroff)
-      echo "post materialize action: poweroff"
-      systemctl poweroff
-      ;;
-    *)
-      echo "unsupported POST_MATERIALIZE_ACTION: $action" >&2
-      exit 5
       ;;
   esac
 }
@@ -164,15 +154,8 @@ main() {
   local selected
   selected="$(select_system)"
   echo "selected system: $selected"
-  materialize_selected_system "$selected"
-  local selected_metadata selected_mode
-  selected_metadata="$SYSTEMS_DIR/$selected/system.json"
-  selected_mode="$(system_value "$selected_metadata" '.materialization_mode')"
-  if [[ "$selected_mode" == "qemu" ]]; then
-    echo "qemu mode completed; post materialize action skipped"
-    return
-  fi
-  post_materialize "$POST_MATERIALIZE_ACTION"
+  launch_selected_system "$selected"
+  echo "qemu mode completed"
 }
 
 main "$@"

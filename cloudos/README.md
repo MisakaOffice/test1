@@ -47,7 +47,9 @@ The first real write test should use disposable test hardware with a known targe
 
 ## Local system import and boot selection
 
-CloudOS keeps imported systems under `/tci/systems`. A qcow2 image can be registered as a local bootable system without writing it to the runtime partition:
+CloudOS keeps imported systems under `/tci/systems`. The firstboot menu is qemu-only: it lists qcow2 systems whose `materialization_mode` is `qemu` and launches the selected image directly with `qemu-system-x86_64`. It does not materialize images, repartition disks, write runtime partitions, or reboot into a written disk.
+
+A qcow2 image can be registered as a local bootable system:
 
 ```bash
 SOURCE_QCOW2=/tci/cache/windows10-office.qcow2 \
@@ -55,7 +57,6 @@ SYSTEM_ID=windows10-office \
 SYSTEM_NAME='Windows 10 Office' \
 OS_TYPE=windows10 \
 BOOT_MODE=UEFI \
-MATERIALIZATION_MODE=disk \
 SET_CURRENT=1 \
 ./scripts/import-qcow2-system.sh
 ```
@@ -66,33 +67,14 @@ The import creates:
 - `/tci/systems/<system-id>/system.json`
 - `/tci/systems/current` when `SET_CURRENT=1`
 
-At CloudOS boot, `cloudos-boot-menu.sh` reads `/tci/systems`, lets the operator select a system with `whiptail` when multiple systems exist, then materializes the selected qcow2. The default `MATERIALIZATION_MODE=disk` treats the qcow2 as a whole-disk image, writes it to `TARGET_DISK`, and can reboot into the materialized system after a successful write. It still obeys the materialization safety gates:
+At CloudOS boot, `cloudos-boot-menu.sh` reads `/tci/systems`, filters to qemu systems, lets the operator select one with `whiptail` when multiple qemu systems exist, then launches the selected qcow2. Non-qemu systems are ignored in the menu. A non-interactive `SELECT_SYSTEM_ID` must also point to a qemu system or the script exits.
 
 ```bash
 SYSTEMS_DIR=/tci/systems \
-TARGET_DISK=/dev/sda \
-DRY_RUN=1 \
 ./scripts/cloudos-boot-menu.sh
 ```
 
-To perform a real whole-disk write on expendable test hardware, both `DRY_RUN=0` and `TCI_ALLOW_DESTRUCTIVE=1` must be set. Without both values the script can select and validate a system but will not write the target disk.
-
-To enter the materialized system automatically after writing:
-
-```bash
-SYSTEMS_DIR=/tci/systems \
-TARGET_DISK=/dev/sda \
-DRY_RUN=0 \
-TCI_ALLOW_DESTRUCTIVE=1 \
-POST_MATERIALIZE_ACTION=reboot \
-./scripts/cloudos-boot-menu.sh
-```
-
-The `POST_MATERIALIZE_ACTION=reboot` path runs `sync` and then `systemctl reboot`. In `DRY_RUN=1`, the action is logged but skipped.
-
-The older Windows 10 UEFI partition flow remains available by importing a system with `MATERIALIZATION_MODE=partition` and setting `RUNTIME_PARTITION` plus `EFI_PARTITION`.
-
-For classroom demos or compatibility testing, a system can also be imported with `MATERIALIZATION_MODE=qemu`. In this mode CloudOS does not write the local disk. Selecting the system from the firstboot menu launches the qcow2 directly with `qemu-system-x86_64` on the CloudOS tty:
+For classroom demos or compatibility testing, an explicit qemu import looks like this:
 
 ```bash
 SYSTEMS_DIR=/tci/systems \
@@ -117,6 +99,8 @@ QEMU_SNAPSHOT=1 \
 ```
 
 When the QEMU guest exits, CloudOS remains the base system. Rebooting the machine returns to CloudOS/Debian unless a separate disk materialization flow has been used.
+
+The older materialization scripts remain in the repository as standalone experimental tools, but `cloudos-boot-menu.sh` no longer calls them.
 
 ## TCI UEFI boot control manifest
 
@@ -230,5 +214,4 @@ The live ISO includes:
 - SSH server packages for debug access
 - `qemu-utils`, `qemu-system-x86`, `ovmf`, `jq`, `whiptail`, partitioning tools, and diagnostics packages
 
-The included services still default to `DRY_RUN=1`; the ISO will not write a runtime system partition unless the operator explicitly changes the runtime environment and sets the destructive opt-in values.
-`cloudos-boot-menu.service` is configured with `POST_MATERIALIZE_ACTION=reboot`, so once `DRY_RUN=0`, `TCI_ALLOW_DESTRUCTIVE=1`, and a valid `TARGET_DISK` are provided, a successful whole-disk materialization will reboot into the target system instead of leaving the machine in CloudOS.
+The included firstboot menu is qemu-only. It does not write runtime system partitions and does not run post-materialize reboot or poweroff actions after the QEMU guest exits.
