@@ -99,6 +99,14 @@ QEMU_CPUS=1 \
 
 The launcher defaults to `QEMU_SNAPSHOT=1`, so guest writes do not modify the cached qcow2 file. This keeps SHA256 verification stable across repeated boots. Set `QEMU_SNAPSHOT=0` only when you intentionally want guest writes to persist into that local qcow2 copy, then refresh the image metadata afterward.
 
+When the QEMU guest exits, CloudOS defaults to powering off the host:
+
+```bash
+QEMU_EXIT_ACTION=poweroff
+```
+
+Use `QEMU_EXIT_ACTION=none` only for debugging or automated tests where the Debian/CloudOS host must remain online after the guest stops. `QEMU_EXIT_ACTION=reboot` is also supported.
+
 The QEMU launcher supports three profiles:
 
 - `QEMU_PROFILE=compat`: conservative emulation for maximum compatibility.

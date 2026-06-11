@@ -13,6 +13,7 @@ QEMU_BRIDGE_IF="${QEMU_BRIDGE_IF:-br0}"
 QEMU_TAP_IF="${QEMU_TAP_IF:-tap0}"
 QEMU_USB_DEVICES="${QEMU_USB_DEVICES:-}"
 QEMU_SMBIOS_MODE="${QEMU_SMBIOS_MODE:-host}"
+QEMU_EXIT_ACTION="${QEMU_EXIT_ACTION:-poweroff}"
 QEMU_EXTRA_ARGS="${QEMU_EXTRA_ARGS:-}"
 OVMF_CODE_PATH="${OVMF_CODE_PATH:-}"
 
@@ -64,6 +65,11 @@ fi
 
 if [[ "$QEMU_SMBIOS_MODE" != "host" && "$QEMU_SMBIOS_MODE" != "none" ]]; then
   echo "unsupported QEMU_SMBIOS_MODE: $QEMU_SMBIOS_MODE" >&2
+  exit 2
+fi
+
+if [[ "$QEMU_EXIT_ACTION" != "poweroff" && "$QEMU_EXIT_ACTION" != "reboot" && "$QEMU_EXIT_ACTION" != "none" ]]; then
+  echo "unsupported QEMU_EXIT_ACTION: $QEMU_EXIT_ACTION" >&2
   exit 2
 fi
 
@@ -219,8 +225,34 @@ fi
 if [[ -n "$QEMU_USB_DEVICES" ]]; then
   echo "usb devices: $QEMU_USB_DEVICES"
 fi
+echo "exit action: $QEMU_EXIT_ACTION"
 
 # shellcheck disable=SC2206
 extra_args=( $QEMU_EXTRA_ARGS )
 
-exec qemu-system-x86_64 "${args[@]}" "${extra_args[@]}"
+run_exit_action() {
+  local action="$1"
+  case "$action" in
+    none)
+      echo "qemu exit action: none"
+      ;;
+    poweroff)
+      echo "qemu exit action: poweroff"
+      sync
+      systemctl poweroff
+      ;;
+    reboot)
+      echo "qemu exit action: reboot"
+      sync
+      systemctl reboot
+      ;;
+  esac
+}
+
+set +e
+qemu-system-x86_64 "${args[@]}" "${extra_args[@]}"
+qemu_rc="$?"
+set -e
+echo "qemu exited with status: $qemu_rc"
+run_exit_action "$QEMU_EXIT_ACTION"
+exit "$qemu_rc"
