@@ -106,6 +106,13 @@ The QEMU launcher supports three profiles:
 
 If `/dev/kvm` is not available, the launcher logs a warning and falls back to `compat` so nested VM tests can still boot.
 
+For physical CloudOS hosts, CPUID follows the original machine when KVM is available because the launcher uses `-cpu host`. The launcher also defaults to `QEMU_SMBIOS_MODE=host`, reads DMI fields from `/sys/class/dmi/id`, and passes them to QEMU with `-smbios type=1` and `-smbios type=2`. This makes the guest see the host vendor/product/version/serial/UUID where Linux exposes those fields. To disable SMBIOS injection for troubleshooting:
+
+```bash
+QEMU_SMBIOS_MODE=none \
+./scripts/cloudos-boot-menu.sh
+```
+
 Bridge networking uses a pre-created Linux bridge and tap device. The launcher does not create or rewire host networking:
 
 ```bash

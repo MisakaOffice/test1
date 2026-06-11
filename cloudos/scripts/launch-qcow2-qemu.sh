@@ -12,6 +12,7 @@ QEMU_NET_MODE="${QEMU_NET_MODE:-user}"
 QEMU_BRIDGE_IF="${QEMU_BRIDGE_IF:-br0}"
 QEMU_TAP_IF="${QEMU_TAP_IF:-tap0}"
 QEMU_USB_DEVICES="${QEMU_USB_DEVICES:-}"
+QEMU_SMBIOS_MODE="${QEMU_SMBIOS_MODE:-host}"
 QEMU_EXTRA_ARGS="${QEMU_EXTRA_ARGS:-}"
 OVMF_CODE_PATH="${OVMF_CODE_PATH:-}"
 
@@ -61,6 +62,11 @@ if [[ "$QEMU_NET_MODE" != "user" && "$QEMU_NET_MODE" != "bridge" && "$QEMU_NET_M
   exit 2
 fi
 
+if [[ "$QEMU_SMBIOS_MODE" != "host" && "$QEMU_SMBIOS_MODE" != "none" ]]; then
+  echo "unsupported QEMU_SMBIOS_MODE: $QEMU_SMBIOS_MODE" >&2
+  exit 2
+fi
+
 if [[ "$QEMU_NET" == "0" ]]; then
   QEMU_NET_MODE="none"
 fi
@@ -82,6 +88,57 @@ args=(
   -drive "file=$IMAGE_PATH,format=qcow2,if=virtio"
   -serial mon:stdio
 )
+
+dmi_value() {
+  local name="$1"
+  local path="/sys/class/dmi/id/$name"
+  local value
+  if [[ ! -r "$path" ]]; then
+    return 0
+  fi
+  value="$(tr -d '\000\r\n' < "$path" | sed 's/[[:space:]]\+/ /g; s/^ //; s/ $//')"
+  case "$value" in
+    ""|"None"|"Not Specified"|"Not Applicable"|"To Be Filled By O.E.M."|"To be filled by O.E.M.")
+      return 0
+      ;;
+  esac
+  printf '%s' "$value"
+}
+
+smbios_append_field() {
+  local current="$1"
+  local key="$2"
+  local value="$3"
+  if [[ -z "$value" ]]; then
+    printf '%s' "$current"
+    return
+  fi
+  value="${value//,/ }"
+  value="${value//\\/ }"
+  printf '%s,%s=%s' "$current" "$key" "$value"
+}
+
+if [[ "$QEMU_SMBIOS_MODE" == "host" ]]; then
+  smbios_type1="type=1"
+  smbios_type1="$(smbios_append_field "$smbios_type1" manufacturer "$(dmi_value sys_vendor)")"
+  smbios_type1="$(smbios_append_field "$smbios_type1" product "$(dmi_value product_name)")"
+  smbios_type1="$(smbios_append_field "$smbios_type1" version "$(dmi_value product_version)")"
+  smbios_type1="$(smbios_append_field "$smbios_type1" serial "$(dmi_value product_serial)")"
+  smbios_type1="$(smbios_append_field "$smbios_type1" uuid "$(dmi_value product_uuid)")"
+
+  smbios_type2="type=2"
+  smbios_type2="$(smbios_append_field "$smbios_type2" manufacturer "$(dmi_value board_vendor)")"
+  smbios_type2="$(smbios_append_field "$smbios_type2" product "$(dmi_value board_name)")"
+  smbios_type2="$(smbios_append_field "$smbios_type2" version "$(dmi_value board_version)")"
+  smbios_type2="$(smbios_append_field "$smbios_type2" serial "$(dmi_value board_serial)")"
+
+  if [[ "$smbios_type1" != "type=1" ]]; then
+    args+=(-smbios "$smbios_type1")
+  fi
+  if [[ "$smbios_type2" != "type=2" ]]; then
+    args+=(-smbios "$smbios_type2")
+  fi
+fi
 
 if [[ "$BOOT_MODE" == "UEFI" ]]; then
   if [[ -z "$OVMF_CODE_PATH" ]]; then
@@ -149,6 +206,7 @@ echo "profile: $QEMU_PROFILE"
 echo "memory: $QEMU_MEMORY"
 echo "cpus: $QEMU_CPUS"
 echo "boot mode: $BOOT_MODE"
+echo "smbios mode: $QEMU_SMBIOS_MODE"
 if [[ -n "$OVMF_CODE_PATH" ]]; then
   echo "ovmf code: $OVMF_CODE_PATH"
 fi
