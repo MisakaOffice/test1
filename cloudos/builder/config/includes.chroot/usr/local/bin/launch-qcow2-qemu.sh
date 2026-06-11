@@ -3,19 +3,25 @@ set -euo pipefail
 
 IMAGE_PATH="${IMAGE_PATH:-}"
 BOOT_MODE="${BOOT_MODE:-Legacy}"
+OS_TYPE="${OS_TYPE:-}"
 QEMU_PROFILE="${QEMU_PROFILE:-kvm-virtio}"
 QEMU_MEMORY="${QEMU_MEMORY:-512M}"
 QEMU_CPUS="${QEMU_CPUS:-2}"
 QEMU_SNAPSHOT="${QEMU_SNAPSHOT:-1}"
+QEMU_DISK_BUS="${QEMU_DISK_BUS:-}"
 QEMU_NET="${QEMU_NET:-1}"
 QEMU_NET_MODE="${QEMU_NET_MODE:-user}"
 QEMU_BRIDGE_IF="${QEMU_BRIDGE_IF:-br0}"
 QEMU_TAP_IF="${QEMU_TAP_IF:-tap0}"
 QEMU_USB_DEVICES="${QEMU_USB_DEVICES:-}"
+QEMU_DISPLAY_MODE="${QEMU_DISPLAY_MODE:-}"
+QEMU_VNC_DISPLAY="${QEMU_VNC_DISPLAY:-:1}"
 QEMU_SMBIOS_MODE="${QEMU_SMBIOS_MODE:-host}"
 QEMU_EXIT_ACTION="${QEMU_EXIT_ACTION:-poweroff}"
 QEMU_EXTRA_ARGS="${QEMU_EXTRA_ARGS:-}"
 OVMF_CODE_PATH="${OVMF_CODE_PATH:-}"
+OVMF_VARS_TEMPLATE="${OVMF_VARS_TEMPLATE:-}"
+OVMF_VARS_PATH="${OVMF_VARS_PATH:-}"
 
 if [[ -z "$IMAGE_PATH" ]]; then
   echo "IMAGE_PATH is required" >&2
@@ -73,8 +79,44 @@ if [[ "$QEMU_EXIT_ACTION" != "poweroff" && "$QEMU_EXIT_ACTION" != "reboot" && "$
   exit 2
 fi
 
+if [[ -z "$QEMU_DISPLAY_MODE" ]]; then
+  case "$OS_TYPE" in
+    windows10|windows11)
+      if [[ -n "${DISPLAY:-}" || -n "${WAYLAND_DISPLAY:-}" ]]; then
+        QEMU_DISPLAY_MODE="gtk"
+      else
+        QEMU_DISPLAY_MODE="vnc"
+      fi
+      ;;
+    *)
+      QEMU_DISPLAY_MODE="serial"
+      ;;
+  esac
+fi
+
+if [[ "$QEMU_DISPLAY_MODE" != "serial" && "$QEMU_DISPLAY_MODE" != "vnc" && "$QEMU_DISPLAY_MODE" != "gtk" && "$QEMU_DISPLAY_MODE" != "none" ]]; then
+  echo "unsupported QEMU_DISPLAY_MODE: $QEMU_DISPLAY_MODE" >&2
+  exit 2
+fi
+
 if [[ "$QEMU_NET" == "0" ]]; then
   QEMU_NET_MODE="none"
+fi
+
+if [[ -z "$QEMU_DISK_BUS" ]]; then
+  case "$OS_TYPE" in
+    windows10|windows11)
+      QEMU_DISK_BUS="sata"
+      ;;
+    *)
+      QEMU_DISK_BUS="virtio"
+      ;;
+  esac
+fi
+
+if [[ "$QEMU_DISK_BUS" != "virtio" && "$QEMU_DISK_BUS" != "sata" && "$QEMU_DISK_BUS" != "ide" ]]; then
+  echo "unsupported QEMU_DISK_BUS: $QEMU_DISK_BUS" >&2
+  exit 2
 fi
 
 if [[ "$QEMU_PROFILE" == "compat" ]]; then
@@ -90,10 +132,43 @@ args=(
   "${cpu_args[@]}"
   -m "$QEMU_MEMORY"
   -smp "$QEMU_CPUS"
-  -nographic
-  -drive "file=$IMAGE_PATH,format=qcow2,if=virtio"
-  -serial mon:stdio
 )
+
+case "$QEMU_DISK_BUS" in
+  virtio)
+    args+=(
+      -drive "file=$IMAGE_PATH,format=qcow2,if=none,id=systemdisk"
+      -device virtio-blk-pci,drive=systemdisk
+    )
+    ;;
+  sata)
+    args+=(
+      -device ich9-ahci,id=sata
+      -drive "file=$IMAGE_PATH,format=qcow2,if=none,id=systemdisk"
+      -device ide-hd,drive=systemdisk,bus=sata.0
+    )
+    ;;
+  ide)
+    args+=(
+      -drive "file=$IMAGE_PATH,format=qcow2,if=ide"
+    )
+    ;;
+esac
+
+case "$QEMU_DISPLAY_MODE" in
+  serial)
+    args+=(-nographic -serial mon:stdio)
+    ;;
+  vnc)
+    args+=(-display none -vnc "$QEMU_VNC_DISPLAY" -serial mon:stdio)
+    ;;
+  gtk)
+    args+=(-display gtk -serial mon:stdio)
+    ;;
+  none)
+    args+=(-display none -serial mon:stdio)
+    ;;
+esac
 
 dmi_value() {
   local name="$1"
@@ -162,8 +237,31 @@ if [[ "$BOOT_MODE" == "UEFI" ]]; then
     echo "BOOT_MODE=UEFI requires OVMF_CODE_PATH or installed OVMF firmware" >&2
     exit 2
   fi
+  if [[ -z "$OVMF_VARS_TEMPLATE" ]]; then
+    for candidate in \
+      /usr/share/OVMF/OVMF_VARS_4M.fd \
+      /usr/share/OVMF/OVMF_VARS.fd; do
+      if [[ -f "$candidate" ]]; then
+        OVMF_VARS_TEMPLATE="$candidate"
+        break
+      fi
+    done
+  fi
+  if [[ -z "$OVMF_VARS_TEMPLATE" || ! -f "$OVMF_VARS_TEMPLATE" ]]; then
+    echo "BOOT_MODE=UEFI requires OVMF_VARS_TEMPLATE or installed OVMF VARS firmware" >&2
+    exit 2
+  fi
+  if [[ -z "$OVMF_VARS_PATH" ]]; then
+    state_dir="$(dirname "$IMAGE_PATH")/.qemu-state"
+    mkdir -p "$state_dir"
+    OVMF_VARS_PATH="$state_dir/OVMF_VARS.fd"
+  fi
+  if [[ ! -f "$OVMF_VARS_PATH" ]]; then
+    cp "$OVMF_VARS_TEMPLATE" "$OVMF_VARS_PATH"
+  fi
   args+=(
     -drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE_PATH"
+    -drive "if=pflash,format=raw,file=$OVMF_VARS_PATH"
   )
 fi
 
@@ -212,9 +310,19 @@ echo "profile: $QEMU_PROFILE"
 echo "memory: $QEMU_MEMORY"
 echo "cpus: $QEMU_CPUS"
 echo "boot mode: $BOOT_MODE"
+echo "os type: $OS_TYPE"
+echo "disk bus: $QEMU_DISK_BUS"
+echo "display mode: $QEMU_DISPLAY_MODE"
+if [[ "$QEMU_DISPLAY_MODE" == "vnc" ]]; then
+  echo "vnc display: $QEMU_VNC_DISPLAY"
+  echo "connect with: vncviewer $(hostname -I 2>/dev/null | awk '{print $1}')$QEMU_VNC_DISPLAY"
+fi
 echo "smbios mode: $QEMU_SMBIOS_MODE"
 if [[ -n "$OVMF_CODE_PATH" ]]; then
   echo "ovmf code: $OVMF_CODE_PATH"
+fi
+if [[ -n "$OVMF_VARS_PATH" ]]; then
+  echo "ovmf vars: $OVMF_VARS_PATH"
 fi
 echo "snapshot: $QEMU_SNAPSHOT"
 echo "network mode: $QEMU_NET_MODE"
@@ -254,5 +362,9 @@ qemu-system-x86_64 "${args[@]}" "${extra_args[@]}"
 qemu_rc="$?"
 set -e
 echo "qemu exited with status: $qemu_rc"
-run_exit_action "$QEMU_EXIT_ACTION"
+if [[ "$qemu_rc" -eq 0 ]]; then
+  run_exit_action "$QEMU_EXIT_ACTION"
+else
+  echo "host exit action skipped because qemu failed"
+fi
 exit "$qemu_rc"

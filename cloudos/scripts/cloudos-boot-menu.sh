@@ -3,6 +3,7 @@ set -euo pipefail
 
 SYSTEMS_DIR="${SYSTEMS_DIR:-/tci/systems}"
 SELECT_SYSTEM_ID="${SELECT_SYSTEM_ID:-}"
+IMAGE_VERIFY_SHA256="${IMAGE_VERIFY_SHA256:-0}"
 DEFAULT_TIMEOUT="${DEFAULT_TIMEOUT:-10}"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -133,9 +134,14 @@ launch_selected_system() {
   fi
 
   if [[ -n "$sha256" ]]; then
-    if ! printf '%s  %s\n' "$sha256" "$image_path" | sha256sum -c --status -; then
-      echo "sha256 verification failed: $image_path" >&2
-      exit 3
+    if [[ "$IMAGE_VERIFY_SHA256" == "1" ]]; then
+      echo "verifying sha256: $image_path"
+      if ! printf '%s  %s\n' "$sha256" "$image_path" | sha256sum -c --status -; then
+        echo "sha256 verification failed: $image_path" >&2
+        exit 3
+      fi
+    else
+      echo "sha256 verification skipped: $image_path"
     fi
   fi
 
@@ -143,6 +149,7 @@ launch_selected_system() {
     qemu:*)
       IMAGE_PATH="$image_path" \
       BOOT_MODE="$boot_mode" \
+      OS_TYPE="$os_type" \
       "$script_dir/launch-qcow2-qemu.sh"
       ;;
     *)

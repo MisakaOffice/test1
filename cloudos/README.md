@@ -99,6 +99,22 @@ QEMU_CPUS=1 \
 
 The launcher defaults to `QEMU_SNAPSHOT=1`, so guest writes do not modify the cached qcow2 file. This keeps SHA256 verification stable across repeated boots. Set `QEMU_SNAPSHOT=0` only when you intentionally want guest writes to persist into that local qcow2 copy, then refresh the image metadata afterward.
 
+Windows 10/11 systems default to graphical output. If CloudOS is running on a text TTY without a desktop session, the launcher uses VNC and prints a connection hint such as `vncviewer 192.168.203.128:1`. Connect to TCP port `5901` from a VNC client to view the Windows screen. If a graphical session is available, set `QEMU_DISPLAY_MODE=gtk` to show the QEMU window locally.
+
+Windows 10/11 systems also default to `QEMU_DISK_BUS=sata`, because many imported Windows qcow2 images do not have VirtIO storage drivers installed. Linux and CirrOS systems default to `QEMU_DISK_BUS=virtio`. You can override this per boot:
+
+```bash
+QEMU_DISK_BUS=virtio \
+./scripts/cloudos-boot-menu.sh
+```
+
+Startup skips full image SHA256 verification by default because classroom Windows qcow2 files can be tens of GiB and are already checked during import. To force a full verification before launching QEMU:
+
+```bash
+IMAGE_VERIFY_SHA256=1 \
+./scripts/cloudos-boot-menu.sh
+```
+
 When the QEMU guest exits, CloudOS defaults to powering off the host:
 
 ```bash
