@@ -98,6 +98,37 @@ QEMU_SNAPSHOT=1 \
 ./scripts/cloudos-boot-menu.sh
 ```
 
+The QEMU launcher supports three profiles:
+
+- `QEMU_PROFILE=compat`: conservative emulation for maximum compatibility.
+- `QEMU_PROFILE=kvm-virtio`: default profile; uses KVM when `/dev/kvm` is available, host CPU passthrough, q35, virtio disk, and virtio network.
+- `QEMU_PROFILE=passthrough`: reserved experimental profile for future device-specific passthrough; it currently uses the same KVM/virtio base as `kvm-virtio`.
+
+If `/dev/kvm` is not available, the launcher logs a warning and falls back to `compat` so nested VM tests can still boot.
+
+Bridge networking uses a pre-created Linux bridge and tap device. The launcher does not create or rewire host networking:
+
+```bash
+SYSTEMS_DIR=/tci/systems \
+SELECT_SYSTEM_ID=cirros-qemu \
+QEMU_PROFILE=kvm-virtio \
+QEMU_NET_MODE=bridge \
+QEMU_BRIDGE_IF=br0 \
+QEMU_TAP_IF=tap0 \
+./scripts/cloudos-boot-menu.sh
+```
+
+USB passthrough is opt-in by vendor/product ID. Example:
+
+```bash
+SYSTEMS_DIR=/tci/systems \
+SELECT_SYSTEM_ID=cirros-qemu \
+QEMU_USB_DEVICES=046d:c534,0781:5567 \
+./scripts/cloudos-boot-menu.sh
+```
+
+This is semi-passthrough only. It does not do VFIO, GPU passthrough, or PCI device ownership changes.
+
 When the QEMU guest exits, CloudOS remains the base system. Rebooting the machine returns to CloudOS/Debian unless a separate disk materialization flow has been used.
 
 The older materialization scripts remain in the repository as standalone experimental tools, but `cloudos-boot-menu.sh` no longer calls them.

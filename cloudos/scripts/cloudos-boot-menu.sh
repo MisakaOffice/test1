@@ -133,7 +133,10 @@ launch_selected_system() {
   fi
 
   if [[ -n "$sha256" ]]; then
-    printf '%s  %s\n' "$sha256" "$image_path" | sha256sum -c --status -
+    if ! printf '%s  %s\n' "$sha256" "$image_path" | sha256sum -c --status -; then
+      echo "sha256 verification failed: $image_path" >&2
+      exit 3
+    fi
   fi
 
   case "$materialization_mode:$os_type:$boot_mode" in
