@@ -94,9 +94,10 @@ SYSTEMS_DIR=/tci/systems \
 SELECT_SYSTEM_ID=cirros-qemu \
 QEMU_MEMORY=256M \
 QEMU_CPUS=1 \
-QEMU_SNAPSHOT=1 \
 ./scripts/cloudos-boot-menu.sh
 ```
+
+The launcher defaults to `QEMU_SNAPSHOT=1`, so guest writes do not modify the cached qcow2 file. This keeps SHA256 verification stable across repeated boots. Set `QEMU_SNAPSHOT=0` only when you intentionally want guest writes to persist into that local qcow2 copy, then refresh the image metadata afterward.
 
 The QEMU launcher supports three profiles:
 
