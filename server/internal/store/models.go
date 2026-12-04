@@ -53,6 +53,25 @@ type ImageVersion struct {
 	CreatedAt             time.Time `json:"created_at"`
 }
 
+type Snapshot struct {
+	ID                    int64     `json:"id"`
+	ImageID               *int64    `json:"image_id,omitempty"`
+	ParentSnapshotID      *int64    `json:"parent_snapshot_id,omitempty"`
+	Name                  string    `json:"name"`
+	Description           string    `json:"description"`
+	FilePath              string    `json:"file_path"`
+	BackingFile           string    `json:"backing_file"`
+	VirtualSize           int64     `json:"virtual_size"`
+	ActualSize            int64     `json:"actual_size"`
+	SHA256                string    `json:"sha256"`
+	BootMode              string    `json:"boot_mode"`
+	PartitionTable        string    `json:"partition_table"`
+	Status                string    `json:"status"`
+	CreatedFromTerminalID *int64    `json:"created_from_terminal_id,omitempty"`
+	ChildrenCount         int       `json:"children_count"`
+	CreatedAt             time.Time `json:"created_at"`
+}
+
 type SystemTemplate struct {
 	ID                 int64     `json:"id"`
 	Name               string    `json:"name"`
@@ -92,6 +111,21 @@ type TaskTarget struct {
 	ErrorMessage string    `json:"error_message"`
 	PayloadJSON  string    `json:"payload_json"`
 	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+type CreateSnapshotInput struct {
+	ImageID               int64  `json:"image_id"`
+	ParentSnapshotID      *int64 `json:"parent_snapshot_id"`
+	Name                  string `json:"name"`
+	Description           string `json:"description"`
+	FilePath              string `json:"file_path"`
+	BackingFile           string `json:"backing_file"`
+	VirtualSize           int64  `json:"virtual_size"`
+	ActualSize            int64  `json:"actual_size"`
+	SHA256                string `json:"sha256"`
+	BootMode              string `json:"boot_mode"`
+	PartitionTable        string `json:"partition_table"`
+	CreatedFromTerminalID *int64 `json:"created_from_terminal_id"`
 }
 
 type Dashboard struct {

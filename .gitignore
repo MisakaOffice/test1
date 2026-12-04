@@ -31,6 +31,9 @@ out/
 cloudos/build/
 cloudos/output/
 cloudos/cache/
+cloudos/firmware/uefi/build/
+cloudos/firmware/qcow2/.build/
+cloudos/builder/config/includes.chroot/usr/local/share/cloudos/firmware/CloudOSLayer.efi
 
 # Local config and logs
 *.log

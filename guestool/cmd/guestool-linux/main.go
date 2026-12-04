@@ -1,7 +1,13 @@
 package main
 
-import "fmt"
+import (
+	"log"
+
+	"clouddesktop/guestool/internal/agent"
+)
 
 func main() {
-	fmt.Println("guestool Linux systemd skeleton: install unit wrapper in the next implementation phase")
+	if err := agent.RunFromConfig(agent.ConfigPath()); err != nil {
+		log.Fatal(err)
+	}
 }

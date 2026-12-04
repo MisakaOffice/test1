@@ -7,6 +7,7 @@ import ImagesView from "./pages/ImagesView.vue";
 import TemplatesView from "./pages/TemplatesView.vue";
 import TasksView from "./pages/TasksView.vue";
 import SettingsView from "./pages/SettingsView.vue";
+import SnapshotsView from "./pages/SnapshotsView.vue";
 
 export const router = createRouter({
   history: createWebHashHistory(),
@@ -22,6 +23,7 @@ export const router = createRouter({
         { path: "terminals", component: TerminalsView },
         { path: "images", component: ImagesView },
         { path: "templates", component: TemplatesView },
+        { path: "snapshots", component: SnapshotsView },
         { path: "tasks", component: TasksView },
         { path: "settings", component: SettingsView }
       ]

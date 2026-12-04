@@ -1,0 +1,3 @@
+# The kiosk user may run only the Go CloudOS runtime as root for disk
+# materialization, snapshot restore, system import, and power actions.
+tci ALL=(root) NOPASSWD: /usr/local/libexec/cloudos-runtime

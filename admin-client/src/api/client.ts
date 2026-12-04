@@ -2,9 +2,13 @@ import axios, { type AxiosInstance } from "axios";
 import type {
   Dashboard,
   CommandResponse,
+  CreateSnapshotInput,
   Image,
   ImageVersion,
   LoginResponse,
+  RestoreSnapshotInput,
+  RestoreSnapshotResponse,
+  Snapshot,
   Settings,
   SystemTemplate,
   TaskTarget,
@@ -97,6 +101,35 @@ export class TciApiClient {
       terminal_ids: terminalIds
     });
     return response.data.task_id;
+  }
+
+  async snapshots(): Promise<Snapshot[]> {
+    return (await this.http.get<Snapshot[]>("/api/snapshots")).data;
+  }
+
+  async createSnapshot(payload: CreateSnapshotInput): Promise<Snapshot> {
+    return (await this.http.post<Snapshot>("/api/snapshots", payload)).data;
+  }
+
+  async getSnapshot(snapshotId: number): Promise<Snapshot> {
+    return (await this.http.get<Snapshot>(`/api/snapshots/${snapshotId}`)).data;
+  }
+
+  async publishSnapshot(snapshotId: number): Promise<Snapshot> {
+    return (await this.http.post<Snapshot>(`/api/snapshots/${snapshotId}/publish`)).data;
+  }
+
+  async restoreSnapshot(snapshotId: number, payload: RestoreSnapshotInput): Promise<RestoreSnapshotResponse> {
+    return (
+      await this.http.post<RestoreSnapshotResponse>(`/api/snapshots/${snapshotId}/restore`, {
+        ...payload,
+        materialization_mode: "disk"
+      })
+    ).data;
+  }
+
+  async archiveSnapshot(snapshotId: number): Promise<Snapshot> {
+    return (await this.http.post<Snapshot>(`/api/snapshots/${snapshotId}/archive`)).data;
   }
 
   async tasks(): Promise<TaskTarget[]> {

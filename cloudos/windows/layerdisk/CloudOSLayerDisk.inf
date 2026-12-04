@@ -1,0 +1,44 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=SCSIAdapter
+ClassGuid={4d36e97b-e325-11ce-bfc1-08002be10318}
+Provider=%Provider%
+DriverVer=12/03/2026,0.1.0.0
+CatalogFile=CloudOSLayerDisk.cat
+PnpLockdown=1
+
+[Manufacturer]
+%Provider%=Models,NTamd64.10.0...19041
+
+[Models.NTamd64.10.0...19041]
+%Adapter%=Install,ACPI\CLOS0001
+
+[Install.NT]
+CopyFiles=DriverCopy
+
+[Install.NT.Services]
+AddService=CloudOSLayerDisk,0x00000002,DriverService
+
+[DriverService]
+DisplayName=%Adapter%
+ServiceType=1
+StartType=0
+ErrorControl=1
+ServiceBinary=%13%\CloudOSLayerDisk.sys
+LoadOrderGroup=SCSI Miniport
+
+[DestinationDirs]
+DriverCopy=13
+
+[DriverCopy]
+CloudOSLayerDisk.sys
+
+[SourceDisksNames]
+1=%Provider%
+
+[SourceDisksFiles]
+CloudOSLayerDisk.sys=1
+
+[Strings]
+Provider="CloudOS"
+Adapter="CloudOS Layer Disk Storage Adapter"

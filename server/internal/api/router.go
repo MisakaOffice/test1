@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"strconv"
@@ -37,6 +38,13 @@ func NewRouter(st store.Store) *gin.Engine {
 	api.POST("/images", server.createImage)
 	api.POST("/images/:id/publish", server.publishImage)
 	api.GET("/image-versions", server.listImageVersions)
+
+	api.GET("/snapshots", server.listSnapshots)
+	api.POST("/snapshots", server.createSnapshot)
+	api.GET("/snapshots/:id", server.getSnapshot)
+	api.POST("/snapshots/:id/publish", server.publishSnapshot)
+	api.POST("/snapshots/:id/restore", server.restoreSnapshot)
+	api.POST("/snapshots/:id/archive", server.archiveSnapshot)
 
 	api.GET("/system-templates", server.listSystemTemplates)
 	api.POST("/system-templates", server.createSystemTemplate)
@@ -171,6 +179,123 @@ func (s *Server) publishImage(c *gin.Context) {
 
 func (s *Server) listImageVersions(c *gin.Context) {
 	c.JSON(http.StatusOK, s.store.ListImageVersions())
+}
+
+func (s *Server) listSnapshots(c *gin.Context) {
+	c.JSON(http.StatusOK, s.store.ListSnapshots())
+}
+
+func (s *Server) createSnapshot(c *gin.Context) {
+	var input store.CreateSnapshotInput
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+	snapshot, err := s.store.CreateSnapshot(input)
+	if err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "parent") {
+			status = http.StatusConflict
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, snapshot)
+}
+
+func (s *Server) getSnapshot(c *gin.Context) {
+	id, err := parsePathID(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid snapshot id"})
+		return
+	}
+	snapshot, ok := s.store.GetSnapshot(id)
+	if !ok {
+		c.JSON(http.StatusNotFound, gin.H{"error": "snapshot not found"})
+		return
+	}
+	c.JSON(http.StatusOK, snapshot)
+}
+
+func (s *Server) publishSnapshot(c *gin.Context) {
+	id, err := parsePathID(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid snapshot id"})
+		return
+	}
+	snapshot, err := s.store.PublishSnapshot(id)
+	if err != nil {
+		status := http.StatusConflict
+		if strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, snapshot)
+}
+
+func (s *Server) restoreSnapshot(c *gin.Context) {
+	id, err := parsePathID(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid snapshot id"})
+		return
+	}
+	var input struct {
+		TerminalIDs             []int64 `json:"terminal_ids"`
+		TargetDisk              string  `json:"target_disk"`
+		DestructiveAcknowledged bool    `json:"destructive_acknowledged"`
+		ConfirmDestructive      bool    `json:"confirm_destructive"`
+		MaterializationMode     string  `json:"materialization_mode"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+	acknowledged := input.DestructiveAcknowledged || input.ConfirmDestructive
+	if input.MaterializationMode != "" && input.MaterializationMode != "disk" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "materialization_mode must be disk"})
+		return
+	}
+	taskID, err := s.store.RestoreSnapshot(id, input.TerminalIDs, input.TargetDisk, acknowledged)
+	if err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "snapshot") && !strings.Contains(err.Error(), "acknowledgement") {
+			status = http.StatusConflict
+		}
+		if strings.Contains(err.Error(), "not found") && strings.Contains(err.Error(), "snapshot") {
+			status = http.StatusNotFound
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"task_id": taskID, "snapshot_id": id, "target_count": len(input.TerminalIDs)})
+}
+
+func (s *Server) archiveSnapshot(c *gin.Context) {
+	id, err := parsePathID(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid snapshot id"})
+		return
+	}
+	snapshot, err := s.store.ArchiveSnapshot(id)
+	if err != nil {
+		status := http.StatusConflict
+		if strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, snapshot)
+}
+
+func parsePathID(c *gin.Context) (int64, error) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, errors.New("invalid id")
+	}
+	return id, nil
 }
 
 func (s *Server) listSystemTemplates(c *gin.Context) {

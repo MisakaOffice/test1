@@ -88,6 +88,26 @@ CREATE TABLE IF NOT EXISTS image_versions (
 	created_from_terminal_id INTEGER,
 	created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS snapshots (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	image_id INTEGER NOT NULL,
+	parent_snapshot_id INTEGER,
+	name TEXT NOT NULL,
+	description TEXT NOT NULL DEFAULT '',
+	file_path TEXT NOT NULL,
+	backing_file TEXT NOT NULL DEFAULT '',
+	virtual_size INTEGER NOT NULL,
+	actual_size INTEGER NOT NULL,
+	sha256 TEXT NOT NULL,
+	boot_mode TEXT NOT NULL,
+	partition_table TEXT NOT NULL,
+	status TEXT NOT NULL,
+	created_from_terminal_id INTEGER,
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_snapshots_image_id ON snapshots(image_id);
+CREATE INDEX IF NOT EXISTS idx_snapshots_parent_snapshot_id ON snapshots(parent_snapshot_id);
+CREATE INDEX IF NOT EXISTS idx_snapshots_status ON snapshots(status);
 CREATE TABLE IF NOT EXISTS system_templates (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	name TEXT NOT NULL,
@@ -478,6 +498,188 @@ func (s *SQLiteStore) GetImageVersion(id int64) (ImageVersion, bool) {
 	return version, err == nil
 }
 
+func (s *SQLiteStore) ListSnapshots() []Snapshot {
+	rows, err := s.db.Query(`
+		SELECT s.id, s.image_id, s.parent_snapshot_id, s.name, s.description, s.file_path, s.backing_file,
+		       s.virtual_size, s.actual_size, s.sha256, s.boot_mode, s.partition_table, s.status,
+		       s.created_from_terminal_id, s.created_at, COUNT(child.id)
+		FROM snapshots s
+		LEFT JOIN snapshots child ON child.parent_snapshot_id = s.id
+		GROUP BY s.id
+		ORDER BY s.id`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var result []Snapshot
+	for rows.Next() {
+		if snapshot, err := scanSnapshot(rows); err == nil {
+			result = append(result, snapshot)
+		}
+	}
+	return result
+}
+
+func (s *SQLiteStore) GetSnapshot(id int64) (Snapshot, bool) {
+	row := s.db.QueryRow(`
+		SELECT s.id, s.image_id, s.parent_snapshot_id, s.name, s.description, s.file_path, s.backing_file,
+		       s.virtual_size, s.actual_size, s.sha256, s.boot_mode, s.partition_table, s.status,
+		       s.created_from_terminal_id, s.created_at,
+		       (SELECT COUNT(*) FROM snapshots child WHERE child.parent_snapshot_id = s.id)
+		FROM snapshots s WHERE s.id = ?`, id)
+	snapshot, err := scanSnapshot(row)
+	return snapshot, err == nil
+}
+
+func (s *SQLiteStore) CreateSnapshot(input CreateSnapshotInput) (Snapshot, error) {
+	if err := validateSnapshotInput(input); err != nil {
+		return Snapshot{}, err
+	}
+	var imageExists bool
+	if err := s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM images WHERE id = ?)`, input.ImageID).Scan(&imageExists); err != nil {
+		return Snapshot{}, err
+	}
+	if !imageExists {
+		return Snapshot{}, errors.New("image not found")
+	}
+	if input.CreatedFromTerminalID != nil {
+		if _, ok := s.GetTerminal(*input.CreatedFromTerminalID); !ok {
+			return Snapshot{}, errors.New("terminal not found")
+		}
+	}
+	if input.ParentSnapshotID != nil {
+		parent, ok := s.GetSnapshot(*input.ParentSnapshotID)
+		if !ok {
+			return Snapshot{}, errors.New("snapshot parent not found")
+		}
+		if parent.Status == "archived" {
+			return Snapshot{}, errors.New("snapshot parent is archived")
+		}
+		if parent.ImageID == nil || *parent.ImageID != input.ImageID {
+			return Snapshot{}, errors.New("snapshot parent belongs to a different image")
+		}
+		if input.BackingFile != "" && input.BackingFile != parent.FilePath {
+			return Snapshot{}, errors.New("snapshot backing file does not match parent")
+		}
+	}
+	now := nowText()
+	result, err := s.db.Exec(`
+		INSERT INTO snapshots(image_id, parent_snapshot_id, name, description, file_path, backing_file,
+			virtual_size, actual_size, sha256, boot_mode, partition_table, status, created_from_terminal_id, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		input.ImageID, input.ParentSnapshotID, input.Name, input.Description, input.FilePath, input.BackingFile,
+		input.VirtualSize, input.ActualSize, input.SHA256, "UEFI", "GPT", "draft", input.CreatedFromTerminalID, now)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return Snapshot{}, err
+	}
+	snapshot, ok := s.GetSnapshot(id)
+	if !ok {
+		return Snapshot{}, errors.New("failed to load created snapshot")
+	}
+	return snapshot, nil
+}
+
+func (s *SQLiteStore) PublishSnapshot(id int64) (Snapshot, error) {
+	snapshot, ok := s.GetSnapshot(id)
+	if !ok {
+		return Snapshot{}, errors.New("snapshot not found")
+	}
+	if snapshot.Status == "archived" {
+		return Snapshot{}, errors.New("snapshot is archived")
+	}
+	if err := s.validateSQLiteSnapshotChain(id, false); err != nil {
+		return Snapshot{}, err
+	}
+	if _, err := s.db.Exec(`UPDATE snapshots SET status = 'published' WHERE id = ?`, id); err != nil {
+		return Snapshot{}, err
+	}
+	result, ok := s.GetSnapshot(id)
+	if !ok {
+		return Snapshot{}, errors.New("failed to load published snapshot")
+	}
+	return result, nil
+}
+
+func (s *SQLiteStore) ArchiveSnapshot(id int64) (Snapshot, error) {
+	snapshot, ok := s.GetSnapshot(id)
+	if !ok {
+		return Snapshot{}, errors.New("snapshot not found")
+	}
+	if snapshot.ChildrenCount > 0 {
+		return Snapshot{}, errors.New("snapshot has children")
+	}
+	if snapshot.Status == "archived" {
+		return Snapshot{}, errors.New("snapshot is already archived")
+	}
+	if _, err := s.db.Exec(`UPDATE snapshots SET status = 'archived' WHERE id = ?`, id); err != nil {
+		return Snapshot{}, err
+	}
+	result, ok := s.GetSnapshot(id)
+	if !ok {
+		return Snapshot{}, errors.New("failed to load archived snapshot")
+	}
+	return result, nil
+}
+
+func (s *SQLiteStore) RestoreSnapshot(id int64, terminalIDs []int64, targetDisk string, destructiveAcknowledged bool) (int64, error) {
+	if len(terminalIDs) == 0 {
+		return 0, errors.New("at least one terminal is required")
+	}
+	if strings.TrimSpace(targetDisk) == "" {
+		return 0, errors.New("target disk is required")
+	}
+	if !destructiveAcknowledged {
+		return 0, errors.New("destructive acknowledgement is required")
+	}
+	if err := s.validateSQLiteSnapshotChain(id, true); err != nil {
+		return 0, err
+	}
+	for _, terminalID := range terminalIDs {
+		if _, ok := s.GetTerminal(terminalID); !ok {
+			return 0, errors.New("terminal not found")
+		}
+	}
+	return s.CreateTask("restore_snapshot", terminalIDs, map[string]any{
+		"snapshot_id":              id,
+		"terminal_ids":             terminalIDs,
+		"target_disk":              targetDisk,
+		"materialization_mode":     "disk",
+		"destructive_acknowledged": true,
+	})
+}
+
+func (s *SQLiteStore) validateSQLiteSnapshotChain(startID int64, requireTargetPublished bool) error {
+	visited := map[int64]bool{}
+	currentID := startID
+	isTarget := true
+	for currentID != 0 {
+		if visited[currentID] {
+			return errors.New("snapshot chain is invalid: cycle detected")
+		}
+		visited[currentID] = true
+		current, ok := s.GetSnapshot(currentID)
+		if !ok {
+			return errors.New("snapshot parent not found")
+		}
+		if current.Status == "archived" {
+			return errors.New("snapshot chain contains archived snapshot")
+		}
+		if (!isTarget || requireTargetPublished) && current.Status != "published" {
+			return errors.New("snapshot chain contains unpublished snapshot")
+		}
+		if current.ParentSnapshotID == nil {
+			break
+		}
+		currentID = *current.ParentSnapshotID
+		isTarget = false
+	}
+	return nil
+}
+
 func (s *SQLiteStore) ListSystemTemplates() []SystemTemplate {
 	rows, err := s.db.Query(`SELECT id, name, os_type, image_version_id, required_boot_mode, min_memory, min_disk, requires_tpm, requires_secure_boot, description, created_at FROM system_templates ORDER BY id`)
 	if err != nil {
@@ -710,6 +912,43 @@ func scanSystemTemplate(row scanner) (SystemTemplate, error) {
 	template.RequiresSecureBoot = requiresSecureBoot == 1
 	template.CreatedAt = parseTime(createdAt)
 	return template, nil
+}
+
+func scanSnapshot(row scanner) (Snapshot, error) {
+	var snapshot Snapshot
+	var imageID, parentID, terminalID sql.NullInt64
+	var createdAt string
+	if err := row.Scan(
+		&snapshot.ID,
+		&imageID,
+		&parentID,
+		&snapshot.Name,
+		&snapshot.Description,
+		&snapshot.FilePath,
+		&snapshot.BackingFile,
+		&snapshot.VirtualSize,
+		&snapshot.ActualSize,
+		&snapshot.SHA256,
+		&snapshot.BootMode,
+		&snapshot.PartitionTable,
+		&snapshot.Status,
+		&terminalID,
+		&createdAt,
+		&snapshot.ChildrenCount,
+	); err != nil {
+		return Snapshot{}, err
+	}
+	if imageID.Valid {
+		snapshot.ImageID = &imageID.Int64
+	}
+	if parentID.Valid {
+		snapshot.ParentSnapshotID = &parentID.Int64
+	}
+	if terminalID.Valid {
+		snapshot.CreatedFromTerminalID = &terminalID.Int64
+	}
+	snapshot.CreatedAt = parseTime(createdAt)
+	return snapshot, nil
 }
 
 func nowText() string {

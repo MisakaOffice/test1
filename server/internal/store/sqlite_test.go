@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestSQLiteStorePersistsTerminalTasksImagesAndTemplates(t *testing.T) {
 	st := newTestSQLiteStore(t)
@@ -88,6 +91,96 @@ func TestSQLiteStorePersistsTerminalTasksImagesAndTemplates(t *testing.T) {
 	if !ok || loaded.Name != "Win10 Office" {
 		t.Fatalf("unexpected template: %+v ok=%v", loaded, ok)
 	}
+}
+
+func TestSQLiteStorePersistsSnapshotChainsAndProtectsDependencies(t *testing.T) {
+	st := newTestSQLiteStore(t)
+	image, err := st.CreateImage(CreateImageInput{
+		Name:           "Windows 11",
+		OSType:         "windows11",
+		Version:        "v1",
+		Format:         "qcow2",
+		FilePath:       "/tci/snapshots/base.qcow2",
+		VirtualSize:    100,
+		ActualSize:     50,
+		SHA256:         strings.Repeat("a", 64),
+		BootModes:      "UEFI",
+		PartitionTable: "GPT",
+	})
+	if err != nil {
+		t.Fatalf("create image: %v", err)
+	}
+
+	root, err := st.CreateSnapshot(CreateSnapshotInput{
+		ImageID:        image.ID,
+		Name:           "base",
+		FilePath:       "/tci/snapshots/base.qcow2",
+		VirtualSize:    100,
+		ActualSize:     50,
+		SHA256:         strings.Repeat("a", 64),
+		BootMode:       "UEFI",
+		PartitionTable: "GPT",
+	})
+	if err != nil {
+		t.Fatalf("create root snapshot: %v", err)
+	}
+	if root.ParentSnapshotID != nil || root.Status != "draft" {
+		t.Fatalf("unexpected root snapshot: %+v", root)
+	}
+
+	if _, err := st.CreateSnapshot(CreateSnapshotInput{
+		ImageID:          image.ID,
+		ParentSnapshotID: int64Ptr(9999),
+		Name:             "orphan",
+		FilePath:         "/tci/snapshots/orphan.qcow2",
+		VirtualSize:      100,
+		ActualSize:       50,
+		SHA256:           strings.Repeat("b", 64),
+		BootMode:         "UEFI",
+		PartitionTable:   "GPT",
+	}); err == nil {
+		t.Fatal("expected missing parent to be rejected")
+	}
+
+	child, err := st.CreateSnapshot(CreateSnapshotInput{
+		ImageID:          image.ID,
+		ParentSnapshotID: &root.ID,
+		Name:             "update-1",
+		FilePath:         "/tci/snapshots/update-1.qcow2",
+		BackingFile:      "/tci/snapshots/base.qcow2",
+		VirtualSize:      100,
+		ActualSize:       55,
+		SHA256:           strings.Repeat("b", 64),
+		BootMode:         "UEFI",
+		PartitionTable:   "GPT",
+	})
+	if err != nil {
+		t.Fatalf("create child snapshot: %v", err)
+	}
+	if _, err := st.PublishSnapshot(child.ID); err == nil {
+		t.Fatal("expected unpublished parent to block child publication")
+	}
+	if _, err := st.PublishSnapshot(root.ID); err != nil {
+		t.Fatalf("publish root snapshot: %v", err)
+	}
+	if _, err := st.PublishSnapshot(child.ID); err != nil {
+		t.Fatalf("publish child snapshot: %v", err)
+	}
+	if _, err := st.ArchiveSnapshot(root.ID); err == nil {
+		t.Fatal("expected parent with children to be protected")
+	}
+
+	loaded, ok := st.GetSnapshot(child.ID)
+	if !ok || loaded.ParentSnapshotID == nil || *loaded.ParentSnapshotID != root.ID || loaded.Status != "published" {
+		t.Fatalf("unexpected loaded child: %+v, ok=%v", loaded, ok)
+	}
+	if snapshots := st.ListSnapshots(); len(snapshots) != 2 {
+		t.Fatalf("expected two snapshots, got %+v", snapshots)
+	}
+}
+
+func int64Ptr(value int64) *int64 {
+	return &value
 }
 
 func newTestSQLiteStore(t *testing.T) *SQLiteStore {

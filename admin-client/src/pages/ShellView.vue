@@ -13,7 +13,11 @@
         </a-menu-item>
         <a-menu-item key="/app/images">
           <DatabaseOutlined />
-          <span>镜像管理</span>
+          <span>镜像仓库</span>
+        </a-menu-item>
+        <a-menu-item key="/app/snapshots">
+          <HddOutlined />
+          <span>快照管理</span>
         </a-menu-item>
         <a-menu-item key="/app/templates">
           <PartitionOutlined />
@@ -50,6 +54,7 @@ import {
   DashboardOutlined,
   DatabaseOutlined,
   DesktopOutlined,
+  HddOutlined,
   PartitionOutlined,
   SettingOutlined
 } from "@ant-design/icons-vue";

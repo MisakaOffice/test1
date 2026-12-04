@@ -1,0 +1,36 @@
+[Unit]
+Description=TCI CloudOS Electron fullscreen kiosk
+Requires=cloudos-gui-session.service
+After=cloudos-gui-session.service
+ConditionFileIsExecutable=/usr/bin/electron
+ConditionPathExists=/opt/tci/cloudos/admin-client/package.json
+
+[Service]
+EnvironmentFile=-/etc/tci/layer-admin.env
+Type=simple
+User=tci
+Group=tci
+Environment=HOME=/home/tci
+Environment=USER=tci
+Environment=LOGNAME=tci
+Environment=DISPLAY=:1
+Environment=XAUTHORITY=/home/tci/.Xauthority
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=CLOUDOS_UI_MODE=boot-selector
+# Legacy variable retained for Electron IPC compatibility; service execution
+# is owned by the Go runtime below.
+Environment=CLOUDOS_RUNTIME=/usr/local/libexec/cloudos-runtime
+Environment=CLOUDOS_RUNTIME_SUDO=1
+Environment=ELECTRON_DISABLE_SANDBOX=1
+# cloudos-runtime is the service entry point; it launches the fixed Electron
+# binary directly without a shell or user-provided executable path.
+ExecStartPre=/usr/local/libexec/cloudos-runtime wait-x
+ExecStart=/usr/local/libexec/cloudos-runtime gui
+Restart=on-failure
+RestartSec=3
+RestartPreventExitStatus=0
+NoNewPrivileges=false
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target

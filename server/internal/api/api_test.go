@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"clouddesktop/server/internal/store"
@@ -263,6 +264,127 @@ func TestAgentImageDownloadSupportsHTTPRange(t *testing.T) {
 	}
 	if res.Header().Get("Accept-Ranges") != "bytes" {
 		t.Fatalf("expected Accept-Ranges header, got %q", res.Header().Get("Accept-Ranges"))
+	}
+}
+
+func TestSnapshotAPIProvidesCRUDPublishRestoreAndArchive(t *testing.T) {
+	st := store.NewMemoryStore()
+	router := NewRouter(st)
+	image, err := st.CreateImage(store.CreateImageInput{
+		Name:           "Windows 11",
+		OSType:         "windows11",
+		Version:        "v1",
+		Format:         "qcow2",
+		FilePath:       "/tci/snapshots/base.qcow2",
+		VirtualSize:    100,
+		ActualSize:     50,
+		SHA256:         strings.Repeat("a", 64),
+		BootModes:      "UEFI",
+		PartitionTable: "GPT",
+	})
+	if err != nil {
+		t.Fatalf("create image: %v", err)
+	}
+	terminal := registerTestTerminal(t, st, "pc-01", "00:11:22:33:44:88", "192.168.1.88")
+
+	createBody := []byte(`{"image_id":` + strconv.FormatInt(image.ID, 10) + `,"name":"base","file_path":"/tci/snapshots/base.qcow2","virtual_size":100,"actual_size":50,"sha256":"` + strings.Repeat("a", 64) + `","boot_mode":"UEFI","partition_table":"GPT"}`)
+	createReq := httptest.NewRequest(http.MethodPost, "/api/snapshots", bytes.NewReader(createBody))
+	createReq.Header.Set("Content-Type", "application/json")
+	createRes := httptest.NewRecorder()
+	router.ServeHTTP(createRes, createReq)
+	if createRes.Code != http.StatusOK {
+		t.Fatalf("expected snapshot create 200, got %d: %s", createRes.Code, createRes.Body.String())
+	}
+	var snapshot store.Snapshot
+	if err := json.Unmarshal(createRes.Body.Bytes(), &snapshot); err != nil {
+		t.Fatalf("decode snapshot: %v", err)
+	}
+
+	for _, path := range []string{
+		"/api/snapshots",
+		"/api/snapshots/" + strconv.FormatInt(snapshot.ID, 10),
+	} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("GET %s: expected 200, got %d: %s", path, res.Code, res.Body.String())
+		}
+	}
+
+	action := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		return res
+	}
+	basePath := "/api/snapshots/" + strconv.FormatInt(snapshot.ID, 10)
+	if res := action(basePath + "/publish"); res.Code != http.StatusOK {
+		t.Fatalf("publish snapshot: expected 200, got %d: %s", res.Code, res.Body.String())
+	}
+
+	restoreBody := []byte(`{"terminal_ids":[` + strconv.FormatInt(terminal.ID, 10) + `],"target_disk":"/dev/sdb","destructive_acknowledged":true}`)
+	restoreReq := httptest.NewRequest(http.MethodPost, basePath+"/restore", bytes.NewReader(restoreBody))
+	restoreReq.Header.Set("Content-Type", "application/json")
+	restoreRes := httptest.NewRecorder()
+	router.ServeHTTP(restoreRes, restoreReq)
+	if restoreRes.Code != http.StatusOK {
+		t.Fatalf("restore snapshot: expected 200, got %d: %s", restoreRes.Code, restoreRes.Body.String())
+	}
+	var restoreResponse struct {
+		TaskID int64 `json:"task_id"`
+	}
+	if err := json.Unmarshal(restoreRes.Body.Bytes(), &restoreResponse); err != nil {
+		t.Fatalf("decode restore response: %v", err)
+	}
+	if restoreResponse.TaskID == 0 {
+		t.Fatal("expected restore task id")
+	}
+	tasks := st.ListTasks()
+	if len(tasks) != 1 || tasks[0].TaskID != restoreResponse.TaskID {
+		t.Fatalf("unexpected restore tasks: %+v", tasks)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(tasks[0].PayloadJSON), &payload); err != nil {
+		t.Fatalf("decode restore payload: %v", err)
+	}
+	if payload["materialization_mode"] != "disk" || payload["destructive_acknowledged"] != true || payload["snapshot_id"] != float64(snapshot.ID) {
+		t.Fatalf("unexpected restore payload: %+v", payload)
+	}
+
+	if res := action(basePath + "/archive"); res.Code != http.StatusOK {
+		t.Fatalf("archive snapshot: expected 200, got %d: %s", res.Code, res.Body.String())
+	}
+}
+
+func TestSnapshotAPIRestoreRequiresExplicitDestructiveConfirmation(t *testing.T) {
+	st := store.NewMemoryStore()
+	router := NewRouter(st)
+	image, err := st.CreateImage(store.CreateImageInput{
+		Name: "Windows 11", OSType: "windows11", Version: "v1", Format: "qcow2",
+		FilePath: "/tci/snapshots/base.qcow2", VirtualSize: 100, ActualSize: 50,
+		SHA256: strings.Repeat("a", 64), BootModes: "UEFI", PartitionTable: "GPT",
+	})
+	if err != nil {
+		t.Fatalf("create image: %v", err)
+	}
+	snapshot, err := st.CreateSnapshot(store.CreateSnapshotInput{
+		ImageID: image.ID, Name: "base", FilePath: "/tci/snapshots/base.qcow2", VirtualSize: 100,
+		ActualSize: 50, SHA256: strings.Repeat("a", 64), BootMode: "UEFI", PartitionTable: "GPT",
+	})
+	if err != nil {
+		t.Fatalf("create snapshot: %v", err)
+	}
+	if _, err := st.PublishSnapshot(snapshot.ID); err != nil {
+		t.Fatalf("publish snapshot: %v", err)
+	}
+	terminal := registerTestTerminal(t, st, "pc-01", "00:11:22:33:44:99", "192.168.1.99")
+	req := httptest.NewRequest(http.MethodPost, "/api/snapshots/"+strconv.FormatInt(snapshot.ID, 10)+"/restore", bytes.NewReader([]byte(`{"terminal_ids":[`+strconv.FormatInt(terminal.ID, 10)+`],"target_disk":"/dev/sdb"}`)))
+	req.Header.Set("Content-Type", "application/json")
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+	if res.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 without confirmation, got %d: %s", res.Code, res.Body.String())
 	}
 }
 

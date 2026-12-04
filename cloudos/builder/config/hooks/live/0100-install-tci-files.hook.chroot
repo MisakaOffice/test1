@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-install -d -m 0755 /opt/tci/cloudos/scripts
-install -d -m 0755 /tci/cache /tci/logs /tci/systems
+install -d -m 0755 /usr/local/libexec
+test -s /usr/local/share/cloudos/windows/cloudos-vhdxprep.exe
+test -s /usr/local/share/cloudos/windows/cloudos-datamount.exe
+test -x /usr/local/libexec/cloudos-install
+test -x /usr/local/libexec/cloudos-factory-native
+install -d -m 0755 /tci/cache /tci/logs /tci/systems /tci/snapshots /tci/materialization
 chmod 0755 \
-  /usr/local/bin/cloudos-agent.sh \
-  /usr/local/bin/cloudos-boot-menu.sh \
-  /usr/local/bin/import-qcow2-system.sh \
-  /usr/local/bin/download-image.sh \
-  /usr/local/bin/materialize-windows10-uefi.sh \
-  /usr/local/bin/enable-ssh-debug.sh
+	/usr/local/libexec/cloudos-agent \
+	/usr/local/libexec/cloudos-runtime
+chown root:root /etc/sudoers.d/tci-cloudos-runtime
+chmod 0440 /etc/sudoers.d/tci-cloudos-runtime
+visudo -cf /etc/sudoers.d/tci-cloudos-runtime
+ELECTRON_RUN_AS_NODE=1 /usr/bin/electron -e 'console.log("CloudOS Electron", process.versions.electron)'

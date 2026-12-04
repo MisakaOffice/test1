@@ -2,14 +2,8 @@ package agent
 
 func StagesForTask(task Task) []StageProgress {
 	switch task.Type {
-	case "apply_system_template", "restore_system":
-		return []StageProgress{
-			{Stage: "downloading", Progress: 20},
-			{Stage: "verifying", Progress: 45},
-			{Stage: "materializing", Progress: 75},
-			{Stage: "repairing_boot", Progress: 90},
-			{Stage: "rebooting", Progress: 100, Status: "succeeded"},
-		}
+	case "create_snapshot", "restore_snapshot", "apply_system_template", "restore_system":
+		return goRuntimeStages()
 	case "predownload_image", "capture_image":
 		return []StageProgress{
 			{Stage: "downloading", Progress: 35},
@@ -37,5 +31,17 @@ func StagesForTask(task Task) []StageProgress {
 			{Stage: "preparing", Progress: 50},
 			{Stage: "completed", Progress: 100, Status: "succeeded"},
 		}
+	}
+}
+
+func goRuntimeStages() []StageProgress {
+	return []StageProgress{
+		{Stage: "preflight", Progress: 5},
+		{Stage: "qcow2-verified", Progress: 20},
+		{Stage: "vhdx-converting", Progress: 40},
+		{Stage: "native-boot-required", Progress: 55, Status: "running"},
+		{Stage: "child-ready", Progress: 70},
+		{Stage: "restoring-child", Progress: 85},
+		{Stage: "completed", Progress: 100, Status: "succeeded"},
 	}
 }

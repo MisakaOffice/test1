@@ -3,4 +3,6 @@ set -euo pipefail
 
 systemctl enable cloudos-agent.service
 systemctl enable cloudos-boot-menu.service
+systemctl enable cloudos-gui-session.service
+systemctl enable cloudos-gui.service
 systemctl enable ssh.service || systemctl enable ssh

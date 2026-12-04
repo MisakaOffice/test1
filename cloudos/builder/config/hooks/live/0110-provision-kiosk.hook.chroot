@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+test "$(id -u)" = 0
+test -x /usr/local/libexec/cloudos-install
+test -f /etc/systemd/system/cloudos-gui.service
+for directory in / /boot /etc /etc/tci /var /mnt /home; do
+    test -d "$directory" && test ! -L "$directory"
+    test "$(stat -c %u:%g "$directory")" = 0:0
+    chmod 0755 "$directory"
+done
+
+if ! getent group tci >/dev/null; then
+    ! getent group 1000 >/dev/null || exit 1
+    groupadd --gid 1000 tci
+fi
+test "$(getent group 1000 | cut -d: -f1)" = tci
+if ! getent passwd tci >/dev/null; then
+    ! getent passwd 1000 >/dev/null || exit 1
+    test ! -e /home/tci && test ! -L /home/tci
+    useradd --uid 1000 --gid 1000 --create-home --home-dir /home/tci --shell /bin/bash --password '!' tci
+fi
+test "$(getent passwd 1000 | cut -d: -f1,3,4,6,7)" = 'tci:1000:1000:/home/tci:/bin/bash'
+test "$(id -G tci)" = 1000
+test "$(getent shadow tci | cut -d: -f2)" = '!'
+test -d /home/tci && test ! -L /home/tci
+test "$(stat -c %u:%g /home/tci)" = 1000:1000
+chmod 0700 /home/tci

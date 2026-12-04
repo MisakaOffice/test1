@@ -16,6 +16,7 @@
       <template #bodyCell="{ column, record }">
         <a-progress v-if="column.key === 'progress'" :percent="record.progress" size="small" />
         <a-tag v-if="column.key === 'status'" :color="statusColor(record.status)">{{ record.status }}</a-tag>
+        <a-tag v-else-if="column.key === 'stage'" :color="stageColor(record.stage)">{{ stageLabel(record.stage) }}</a-tag>
         <a-button v-else-if="column.key === 'actions'" size="small" @click="showDetails(record)">详情</a-button>
         <span v-else-if="column.key === 'error_message'" class="error-text">{{ record.error_message || "-" }}</span>
       </template>
@@ -29,7 +30,9 @@
         <a-descriptions-item label="类型">{{ activeTask.type }}</a-descriptions-item>
         <a-descriptions-item label="状态">{{ activeTask.status }}</a-descriptions-item>
         <a-descriptions-item label="进度">{{ activeTask.progress }}%</a-descriptions-item>
-        <a-descriptions-item label="阶段">{{ activeTask.stage || "-" }}</a-descriptions-item>
+        <a-descriptions-item label="阶段">{{ stageLabel(activeTask.stage) }}</a-descriptions-item>
+        <a-descriptions-item label="快照ID">{{ activeTask.snapshot_id || "-" }}</a-descriptions-item>
+        <a-descriptions-item label="目标磁盘">{{ activeTask.target_disk || "-" }}</a-descriptions-item>
         <a-descriptions-item label="错误码">{{ activeTask.error_code || "-" }}</a-descriptions-item>
         <a-descriptions-item label="错误信息">{{ activeTask.error_message || "-" }}</a-descriptions-item>
         <a-descriptions-item label="更新时间">{{ formatDate(activeTask.updated_at) }}</a-descriptions-item>
@@ -95,6 +98,25 @@ function statusColor(status: string): string {
   if (status === "failed") return "red";
   if (status === "running" || status === "claimed") return "blue";
   return "default";
+}
+
+function stageLabel(stage: string): string {
+  const labels: Record<string, string> = {
+    validating: "校验中",
+    capturing: "捕获中",
+    verifying: "验证中",
+    materializing: "物化中",
+    repairing_boot: "修复启动链",
+    completed: "已完成"
+  };
+  return labels[stage] || stage || "-";
+}
+
+function stageColor(stage: string): string {
+  if (stage === "completed") return "green";
+  if (stage === "repairing_boot") return "orange";
+  if (stage === "failed") return "red";
+  return "blue";
 }
 
 function showDetails(task: TaskTarget): void {

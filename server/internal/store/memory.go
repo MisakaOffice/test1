@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -29,6 +30,12 @@ type Store interface {
 	PublishImage(id int64) (Image, error)
 	ListImageVersions() []ImageVersion
 	GetImageVersion(id int64) (ImageVersion, bool)
+	ListSnapshots() []Snapshot
+	GetSnapshot(id int64) (Snapshot, bool)
+	CreateSnapshot(input CreateSnapshotInput) (Snapshot, error)
+	PublishSnapshot(id int64) (Snapshot, error)
+	ArchiveSnapshot(id int64) (Snapshot, error)
+	RestoreSnapshot(id int64, terminalIDs []int64, targetDisk string, destructiveAcknowledged bool) (int64, error)
 	ListSystemTemplates() []SystemTemplate
 	CreateSystemTemplate(input CreateSystemTemplateInput) (SystemTemplate, error)
 	GetSystemTemplate(id int64) (SystemTemplate, bool)
@@ -99,6 +106,7 @@ type MemoryStore struct {
 	terminalByToken map[string]int64
 	images          map[int64]Image
 	imageVersions   map[int64]ImageVersion
+	snapshots       map[int64]Snapshot
 	templates       map[int64]SystemTemplate
 	tasks           map[int64]Task
 	taskTargets     map[int64]TaskTarget
@@ -123,6 +131,7 @@ func NewMemoryStore() *MemoryStore {
 		terminalByToken: map[string]int64{},
 		images:          map[int64]Image{},
 		imageVersions:   map[int64]ImageVersion{},
+		snapshots:       map[int64]Snapshot{},
 		templates:       map[int64]SystemTemplate{},
 		tasks:           map[int64]Task{},
 		taskTargets:     map[int64]TaskTarget{},
@@ -410,6 +419,229 @@ func (s *MemoryStore) GetImageVersion(id int64) (ImageVersion, bool) {
 	defer s.mu.Unlock()
 	version, ok := s.imageVersions[id]
 	return version, ok
+}
+
+func (s *MemoryStore) ListSnapshots() []Snapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	result := make([]Snapshot, 0, len(s.snapshots))
+	for _, snapshot := range s.snapshots {
+		snapshot.ChildrenCount = s.snapshotChildrenCount(snapshot.ID)
+		result = append(result, snapshot)
+	}
+	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
+	return result
+}
+
+func (s *MemoryStore) GetSnapshot(id int64) (Snapshot, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	snapshot, ok := s.snapshots[id]
+	if ok {
+		snapshot.ChildrenCount = s.snapshotChildrenCount(id)
+	}
+	return snapshot, ok
+}
+
+func (s *MemoryStore) CreateSnapshot(input CreateSnapshotInput) (Snapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := validateSnapshotInput(input); err != nil {
+		return Snapshot{}, err
+	}
+	if input.ImageID != 0 {
+		if _, ok := s.images[input.ImageID]; !ok {
+			return Snapshot{}, errors.New("image not found")
+		}
+	}
+	if input.CreatedFromTerminalID != nil {
+		if _, ok := s.terminals[*input.CreatedFromTerminalID]; !ok {
+			return Snapshot{}, errors.New("terminal not found")
+		}
+	}
+	if input.ParentSnapshotID != nil {
+		parent, ok := s.snapshots[*input.ParentSnapshotID]
+		if !ok {
+			return Snapshot{}, errors.New("snapshot parent not found")
+		}
+		if parent.Status == "archived" {
+			return Snapshot{}, errors.New("snapshot parent is archived")
+		}
+		if input.ImageID != 0 && parent.ImageID != nil && *parent.ImageID != input.ImageID {
+			return Snapshot{}, errors.New("snapshot parent belongs to a different image")
+		}
+		if input.BackingFile != "" && input.BackingFile != parent.FilePath {
+			return Snapshot{}, errors.New("snapshot backing file does not match parent")
+		}
+	}
+	now := time.Now().UTC()
+	id := s.allocID()
+	snapshot := snapshotFromInput(id, input, now)
+	s.snapshots[id] = snapshot
+	return snapshot, nil
+}
+
+func (s *MemoryStore) PublishSnapshot(id int64) (Snapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	snapshot, ok := s.snapshots[id]
+	if !ok {
+		return Snapshot{}, errors.New("snapshot not found")
+	}
+	if snapshot.Status == "archived" {
+		return Snapshot{}, errors.New("snapshot is archived")
+	}
+	if snapshot.ParentSnapshotID != nil {
+		if err := validateMemorySnapshotChain(s.snapshots, id, false); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	snapshot.Status = "published"
+	s.snapshots[id] = snapshot
+	return snapshot, nil
+}
+
+func (s *MemoryStore) ArchiveSnapshot(id int64) (Snapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	snapshot, ok := s.snapshots[id]
+	if !ok {
+		return Snapshot{}, errors.New("snapshot not found")
+	}
+	if s.snapshotChildrenCount(id) > 0 {
+		return Snapshot{}, errors.New("snapshot has children")
+	}
+	if snapshot.Status == "archived" {
+		return Snapshot{}, errors.New("snapshot is already archived")
+	}
+	snapshot.Status = "archived"
+	s.snapshots[id] = snapshot
+	return snapshot, nil
+}
+
+func (s *MemoryStore) RestoreSnapshot(id int64, terminalIDs []int64, targetDisk string, destructiveAcknowledged bool) (int64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(terminalIDs) == 0 {
+		return 0, errors.New("at least one terminal is required")
+	}
+	if strings.TrimSpace(targetDisk) == "" {
+		return 0, errors.New("target disk is required")
+	}
+	if !destructiveAcknowledged {
+		return 0, errors.New("destructive acknowledgement is required")
+	}
+	if err := validateMemorySnapshotChain(s.snapshots, id, true); err != nil {
+		return 0, err
+	}
+	for _, terminalID := range terminalIDs {
+		if _, ok := s.terminals[terminalID]; !ok {
+			return 0, errors.New("terminal not found")
+		}
+	}
+	payload := map[string]any{
+		"snapshot_id":              id,
+		"terminal_ids":             terminalIDs,
+		"target_disk":              targetDisk,
+		"materialization_mode":     "disk",
+		"destructive_acknowledged": true,
+	}
+	payloadBytes, _ := json.Marshal(payload)
+	now := time.Now().UTC()
+	taskID := s.allocID()
+	s.tasks[taskID] = Task{ID: taskID, Type: "restore_snapshot", Status: "pending", TargetScope: "selected", PayloadJSON: string(payloadBytes), CreatedBy: "admin", CreatedAt: now, UpdatedAt: now}
+	for _, terminalID := range terminalIDs {
+		targetID := s.allocID()
+		s.taskTargets[targetID] = TaskTarget{ID: targetID, TaskID: taskID, TerminalID: terminalID, Type: "restore_snapshot", Status: "pending", PayloadJSON: string(payloadBytes), UpdatedAt: now}
+	}
+	return taskID, nil
+}
+
+func (s *MemoryStore) snapshotChildrenCount(id int64) int {
+	count := 0
+	for _, snapshot := range s.snapshots {
+		if snapshot.ParentSnapshotID != nil && *snapshot.ParentSnapshotID == id {
+			count++
+		}
+	}
+	return count
+}
+
+func validateSnapshotInput(input CreateSnapshotInput) error {
+	if input.ImageID <= 0 {
+		return errors.New("image id is required")
+	}
+	if strings.TrimSpace(input.Name) == "" {
+		return errors.New("snapshot name is required")
+	}
+	if strings.TrimSpace(input.FilePath) == "" {
+		return errors.New("snapshot file path is required")
+	}
+	if input.VirtualSize <= 0 || input.ActualSize < 0 || input.ActualSize > input.VirtualSize {
+		return errors.New("invalid snapshot sizes")
+	}
+	if len(input.SHA256) != 64 || strings.Trim(input.SHA256, "0123456789abcdefABCDEF") != "" {
+		return errors.New("sha256 must be a 64-character hexadecimal string")
+	}
+	if strings.ToUpper(strings.TrimSpace(input.BootMode)) != "UEFI" {
+		return errors.New("boot mode must be UEFI")
+	}
+	if strings.ToUpper(strings.TrimSpace(input.PartitionTable)) != "GPT" {
+		return errors.New("partition table must be GPT")
+	}
+	if input.CreatedFromTerminalID != nil && *input.CreatedFromTerminalID <= 0 {
+		return errors.New("created from terminal id must be positive")
+	}
+	return nil
+}
+
+func snapshotFromInput(id int64, input CreateSnapshotInput, createdAt time.Time) Snapshot {
+	imageID := input.ImageID
+	return Snapshot{
+		ID:                    id,
+		ImageID:               &imageID,
+		ParentSnapshotID:      input.ParentSnapshotID,
+		Name:                  input.Name,
+		Description:           input.Description,
+		FilePath:              input.FilePath,
+		BackingFile:           input.BackingFile,
+		VirtualSize:           input.VirtualSize,
+		ActualSize:            input.ActualSize,
+		SHA256:                input.SHA256,
+		BootMode:              "UEFI",
+		PartitionTable:        "GPT",
+		Status:                "draft",
+		CreatedFromTerminalID: input.CreatedFromTerminalID,
+		CreatedAt:             createdAt,
+	}
+}
+
+func validateMemorySnapshotChain(snapshots map[int64]Snapshot, startID int64, requireTargetPublished bool) error {
+	visited := map[int64]bool{}
+	currentID := startID
+	isTarget := true
+	for currentID != 0 {
+		if visited[currentID] {
+			return errors.New("snapshot chain is invalid: cycle detected")
+		}
+		visited[currentID] = true
+		current, ok := snapshots[currentID]
+		if !ok {
+			return errors.New("snapshot parent not found")
+		}
+		if current.Status == "archived" {
+			return errors.New("snapshot chain contains archived snapshot")
+		}
+		if (!isTarget || requireTargetPublished) && current.Status != "published" {
+			return fmt.Errorf("snapshot %d is not published", current.ID)
+		}
+		if current.ParentSnapshotID == nil {
+			break
+		}
+		currentID = *current.ParentSnapshotID
+		isTarget = false
+	}
+	return nil
 }
 
 func (s *MemoryStore) ListSystemTemplates() []SystemTemplate {

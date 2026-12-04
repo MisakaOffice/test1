@@ -7,7 +7,7 @@ This repository contains the single-classroom TCI cloud desktop MVP.
 - `server`: Go + Gin + SQLite management server.
 - `admin-client`: Electron + Vue 3 + Ant Design Vue administrator client.
 - `guestool`: Go agent and simulator for managed terminals.
-- `cloudos`: Debian live-build based CloudOS planning, installer, and materialization scripts.
+- `cloudos`: Debian Live image and kiosk services for single-SSD native Windows boot. The [terminal guide](cloudos/README.md) lists the Go installer/runtime, operator documentation and tested media.
 - `docs`: Design specifications and implementation notes.
 
 ## Local Tool Notes

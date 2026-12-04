@@ -66,6 +66,31 @@ func (c *Client) ReportProgress(taskID int64, input TaskProgressRequest) error {
 	return c.post(fmt.Sprintf("/api/agent/tasks/%d/progress", taskID), input, nil)
 }
 
+func (c *Client) RequestCloudOSEntry(task Task) (CloudOSEntryRequest, error) {
+	payload, err := DecodeDiskTaskPayload(task)
+	if err != nil {
+		return CloudOSEntryRequest{}, err
+	}
+	return CloudOSEntryRequest{
+		TaskID:         task.ID,
+		TaskType:       task.Type,
+		DiskTask:       payload,
+		RebootRequired: true,
+	}, nil
+}
+
+func (c *Client) ReportCloudOSEntryRequest(task Task) error {
+	if _, err := c.RequestCloudOSEntry(task); err != nil {
+		return err
+	}
+	return c.ReportProgress(task.ID, TaskProgressRequest{
+		Status:   "running",
+		Progress: 10,
+		Stage:    "requesting_cloudos",
+		Message:  fmt.Sprintf("requesting CloudOS for %s", task.Type),
+	})
+}
+
 func (c *Client) post(path string, input any, output any) error {
 	body, err := json.Marshal(input)
 	if err != nil {

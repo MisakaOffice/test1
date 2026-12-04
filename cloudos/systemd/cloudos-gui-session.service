@@ -1,0 +1,28 @@
+[Unit]
+Description=TCI CloudOS minimal Xorg/Openbox graphical session
+After=cloudos-boot-menu.service local-fs.target systemd-logind.service
+Wants=cloudos-boot-menu.service systemd-logind.service
+ConditionFileIsExecutable=/usr/bin/startx
+ConditionFileIsExecutable=/usr/bin/openbox-session
+
+[Service]
+Type=simple
+User=tci
+Group=tci
+PAMName=login
+Environment=HOME=/home/tci
+Environment=USER=tci
+Environment=LOGNAME=tci
+Environment=XDG_SESSION_TYPE=x11
+TTYPath=/dev/tty2
+StandardInput=tty-force
+StandardOutput=journal
+StandardError=journal
+ExecStartPre=+/usr/bin/timeout 10s /usr/bin/busybox chvt 2
+ExecStart=/usr/bin/startx /usr/bin/openbox-session -- :1 vt2 -keeptty -nolisten tcp -s 0 -dpms
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,14 @@
+{
+  "protocol": 1,
+  "identity": {
+    "diskGuid": "",
+    "espPartuuid": "",
+    "cloudPartuuid": "",
+    "cachePartuuid": ""
+  },
+  "cloud_boot": "",
+  "windows_boot": "",
+  "systems_dir": "/tci/systems",
+  "bindings": [],
+  "restore_guest_on_start": false
+}
