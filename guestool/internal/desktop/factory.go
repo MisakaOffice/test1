@@ -14,13 +14,11 @@ const FactoryBaselineID = "factory-baseline"
 const factoryModeFile = "mode.json"
 
 type FactoryController struct {
-	DebugImageActions            bool
 	Directory, SystemID, Binding string
 	StateError                   error
 	Versioned                    bool
 	RunHelper                    func(context.Context, string) error
 	RunVersionHelper             func(context.Context, string) ([]byte, error)
-	ConsumeImageGrant            func(string, string) error
 	PersistVersionHandoff        func(string, []byte) error
 	Reboot                       func(context.Context) error
 }

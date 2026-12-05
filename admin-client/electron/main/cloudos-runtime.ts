@@ -67,10 +67,7 @@ type NativeCommand = (typeof NATIVE_COMMANDS)[number];
 type LayerResult = CloudOSLayerResult | CloudOSLayerBootPlanResult;
 type ConfirmedLayerRequest = CloudOSLayerRequest & { version: string };
 
-interface LayerAuthorization {
-  check: () => CloudOSOperationFailure | undefined;
-  confirm: (request: ConfirmedLayerRequest, newVersion: string | undefined) => Promise<CloudOSOperationFailure | undefined>;
-}
+type LayerConfirmation = (request: ConfirmedLayerRequest, newVersion: string | undefined) => Promise<CloudOSOperationFailure | undefined>;
 
 export function isAllowedCloudOSCommand(command: string): command is CloudOSCommand {
   return (CLOUDOS_COMMANDS as readonly string[]).includes(command);
@@ -378,7 +375,7 @@ function parseLayerOutput(
 }
 
 export async function runCloudOSLayerCommand(
-  command: LayerCommand, payload: unknown, authorization?: LayerAuthorization
+  command: LayerCommand, payload: unknown, confirm?: LayerConfirmation
 ): Promise<LayerResult> {
   if (!isLayerCommand(command) || !isRecord(payload)) return invalidLayerRequest();
   const publishing = command === "layer-publish";
@@ -393,9 +390,7 @@ export async function runCloudOSLayerCommand(
   const request = { systemId, role, version };
   if (!publishing && command !== "layer-reset") return executeLayerCommand(command, request);
 
-  if (!authorization) return { ok: false, errorCode: "layer-admin-required", message: "此操作需要管理员确认。" };
-  const denied = authorization.check();
-  if (denied) return denied;
+  if (!confirm) return { ok: false, errorCode: "confirmation-unavailable", message: "此操作需要本机确认。" };
   let resolvedVersion = version;
   if (!resolvedVersion) {
     const listed = await executeLayerCommand("layer-list", request);
@@ -407,7 +402,7 @@ export async function runCloudOSLayerCommand(
   }
   const publishVersion = typeof newVersion === "string" ? newVersion : undefined;
   const confirmedRequest = { ...request, version: resolvedVersion };
-  const declined = await authorization.confirm(confirmedRequest, publishVersion);
+  const declined = await confirm(confirmedRequest, publishVersion);
   return declined ?? executeLayerCommand(command, confirmedRequest, publishVersion);
 }
 

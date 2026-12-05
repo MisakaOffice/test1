@@ -45,13 +45,6 @@ const runtime = {
   shutdown: vi.fn().mockResolvedValue({ ok: true, message: "shutting down" })
 };
 
-function clickModalLogin(): void {
-  const button = Array.from(document.body.querySelectorAll("button"))
-    .find((candidate) => candidate.textContent?.replace(/\s/g, "") === "登录");
-  expect(button).toBeTruthy();
-  (button as HTMLButtonElement).click();
-}
-
 describe("CloudOSBootView", () => {
   afterEach(() => {
     document.body.innerHTML = "";
@@ -98,17 +91,12 @@ describe("CloudOSBootView", () => {
     wrapper.unmount();
   });
 
-  it("requires administrator mode before opening the import flow", async () => {
+  it("opens the local import flow without a login or an automatic import", async () => {
     const wrapper = mount(CloudOSBootView, { props: { runtime }, attachTo: document.body });
     await vi.waitFor(() => expect(wrapper.text()).toContain("添加镜像"));
     await wrapper.get("button[data-action='import-system']").trigger("click");
-    expect(document.body.textContent).toContain("管理员登录");
-    const password = document.body.querySelector("input[type='password']") as HTMLInputElement;
-    password.value = "admin";
-    password.dispatchEvent(new Event("input", { bubbles: true }));
-    await wrapper.vm.$nextTick();
-    clickModalLogin();
-    await wrapper.vm.$nextTick();
+    expect(document.body.querySelector("input[type='password']")).toBeNull();
+    expect(runtime.importSystem).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain("导入本地 QCOW2 镜像");
   });
 
@@ -182,10 +170,7 @@ describe("CloudOSBootView", () => {
     runtime.importSystem.mockResolvedValueOnce({ ok: false, errorCode: "cancelled", message: "已取消导入" });
     const wrapper = mount(CloudOSBootView, { props: { runtime }, attachTo: document.body });
     await vi.waitFor(() => expect(wrapper.text()).toContain("Windows 10 Office"));
-    const state = wrapper.vm as unknown as { adminLoggedIn: boolean; addImageOpen: boolean };
-    state.adminLoggedIn = true;
-    state.addImageOpen = true;
-    await wrapper.vm.$nextTick();
+    await wrapper.get("button[data-action='import-system']").trigger("click");
     (Array.from(document.body.querySelectorAll("button")).find((button) => button.textContent?.includes("选择并导入")) as HTMLButtonElement).click();
     await wrapper.vm.$nextTick();
     expect(runtime.importSystem).toHaveBeenCalledWith("");
@@ -193,16 +178,6 @@ describe("CloudOSBootView", () => {
     expect(document.body.textContent).not.toContain("系统导入成功");
   });
 
-  it("allows an administrator to leave administrator mode", async () => {
-    const wrapper = mount(CloudOSBootView, { props: { runtime }, attachTo: document.body });
-    await vi.waitFor(() => expect(wrapper.text()).toContain("Windows 10 Office"));
-    const state = wrapper.vm as unknown as { adminLoggedIn: boolean };
-    state.adminLoggedIn = true;
-    await wrapper.vm.$nextTick();
-    (Array.from(document.body.querySelectorAll("button")).find((button) => button.textContent?.includes("退出管理员")) as HTMLButtonElement).click();
-    await wrapper.vm.$nextTick();
-    expect(document.body.textContent).toContain("访客模式");
-  });
 });
 
 describe("CloudOS kiosk QCOW2 layers", () => {
@@ -320,7 +295,7 @@ describe("CloudOS kiosk QCOW2 layers", () => {
     expect(runtime.reboot).not.toHaveBeenCalled();
   });
 
-  it("requests fresh administrator authorization to publish and selects the returned new version", async () => {
+  it("requests local confirmation without a password and selects the returned new version", async () => {
     const adminSelection = { ...selection, role: "admin", version: "v2" } as const;
     const published = { ...layerResult(adminSelection, "v3"), versions: ["v1", "v2", "v3"] };
     runtime.layerPublish.mockResolvedValueOnce(published);
@@ -332,13 +307,12 @@ describe("CloudOS kiosk QCOW2 layers", () => {
     await clickLayer("layer-publish");
     expect(document.body.textContent).toContain("发布新版本");
     await setLayerField("新版本标识", "v3");
-    expect(layerButton("submit-layer-write").disabled).toBe(true);
-    expect(runtime.layerPublish).not.toHaveBeenCalled();
-    await setLayerField("分层管理员密码", "secret");
+    expect(layerButton("submit-layer-write").disabled).toBe(false);
+    expect(document.body.querySelector("input[type='password']")).toBeNull();
     expect(runtime.layerPublish).not.toHaveBeenCalled();
     await clickLayer("submit-layer-write");
 
-    expect(runtime.layerPublish.mock.calls).toEqual([[{ ...adminSelection, newVersion: "v3" }, "secret"]]);
+    expect(runtime.layerPublish.mock.calls).toEqual([[{ ...adminSelection, newVersion: "v3" }]]);
     expect(runtime.layerList).toHaveBeenLastCalledWith({ ...selection, role: "admin" });
     expect(document.body.textContent).toContain("当前版本（v3）");
     expect(document.body.querySelector<HTMLSelectElement>("select[aria-label='镜像版本']")?.value).toBe("v3");
@@ -353,11 +327,11 @@ describe("CloudOS kiosk QCOW2 layers", () => {
     await setLayerField("分层角色", "user");
     await clickLayer("layer-reset");
     expect(document.body.textContent).toContain("所选角色差分层的修改将被丢弃");
-    await setLayerField("分层管理员密码", "secret");
+    expect(document.body.querySelector("input[type='password']")).toBeNull();
     expect(runtime.layerReset).not.toHaveBeenCalled();
     await clickLayer("submit-layer-write");
 
-    expect(runtime.layerReset.mock.calls).toEqual([[{ ...selection, version: "v1", role: "user" }, "secret"]]);
+    expect(runtime.layerReset.mock.calls).toEqual([[{ ...selection, version: "v1", role: "user" }]]);
     expect(document.body.textContent).toContain("已取消重置角色差分层");
     expect(document.body.textContent).not.toContain("已重置角色差分层");
     expect(runtime.restoreSnapshot).not.toHaveBeenCalled();

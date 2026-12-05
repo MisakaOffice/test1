@@ -117,6 +117,10 @@ func bootNumber(name string) (uint16, bool) {
 }
 
 func inspectFirmware(store efiStore, esp partition) (bootState, error) {
+	return inspectFirmwareMode(store, esp, true)
+}
+
+func inspectFirmwareMode(store efiStore, esp partition, requireWindows bool) (bootState, error) {
 	var state bootState
 	var err error
 	state.current, err = store.read("BootCurrent")
@@ -172,7 +176,7 @@ func inspectFirmware(store efiStore, esp partition) (bootState, error) {
 			}
 		}
 	}
-	if state.windows.name == "" || state.windows.num == le.Uint16(state.current) {
+	if requireWindows && state.windows.name == "" || state.windows.name != "" && state.windows.num == le.Uint16(state.current) {
 		return state, errors.New("no unique active Windows Boot Manager for the registered ESP, distinct from BootCurrent")
 	}
 	return state, nil

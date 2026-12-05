@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+
+	"clouddesktop/guestool/internal/imagerelease"
 )
 
 const (
@@ -12,7 +14,7 @@ const (
 	format        = 2
 	maxVersions   = 256
 	maxGeneration = 999999999
-	maxCatalog    = 512 << 10
+	maxCatalog    = 2 << 20
 	maxFieldSize  = 128
 )
 
@@ -105,22 +107,24 @@ type Draft struct {
 func (draft Draft) Name() string { return "draft-" + draft.ID + ".vhdx" }
 
 type Catalog struct {
-	Format           int               `json:"format"`
-	Binding          Binding           `json:"binding"`
-	Revision         uint64            `json:"revision"`
-	Latest           VersionID         `json:"latest"`
-	Versions         []Version         `json:"versions"`
-	Active           *WorkingLayer     `json:"active,omitempty"`
-	Draft            *Draft            `json:"draft,omitempty"`
-	Pending          *Transaction      `json:"pending,omitempty"`
-	Reclaim          *RetiredOrdinary  `json:"retiredOrdinary,omitempty"`
-	Published        VersionID         `json:"published,omitempty"`
-	LastGeneration   VersionID         `json:"lastGeneration,omitempty"`
-	Detached         []Version         `json:"detached,omitempty"`
-	OldOrdinary      []RetiredOrdinary `json:"oldOrdinary,omitempty"`
-	RetiredDrafts    []RetiredDraft    `json:"retiredDrafts,omitempty"`
-	LegacyBackup     *LegacyBackup     `json:"legacyBackup,omitempty"`
-	MigratedActiveID string            `json:"migratedActiveId,omitempty"`
+	Format           int                   `json:"format"`
+	Binding          Binding               `json:"binding"`
+	Revision         uint64                `json:"revision"`
+	Latest           VersionID             `json:"latest"`
+	Versions         []Version             `json:"versions"`
+	Active           *WorkingLayer         `json:"active,omitempty"`
+	Draft            *Draft                `json:"draft,omitempty"`
+	Pending          *Transaction          `json:"pending,omitempty"`
+	Reclaim          *RetiredOrdinary      `json:"retiredOrdinary,omitempty"`
+	Published        VersionID             `json:"published,omitempty"`
+	LastGeneration   VersionID             `json:"lastGeneration,omitempty"`
+	Detached         []Version             `json:"detached,omitempty"`
+	OldOrdinary      []RetiredOrdinary     `json:"oldOrdinary,omitempty"`
+	RetiredDrafts    []RetiredDraft        `json:"retiredDrafts,omitempty"`
+	LegacyBackup     *LegacyBackup         `json:"legacyBackup,omitempty"`
+	MigratedActiveID string                `json:"migratedActiveId,omitempty"`
+	Release          *imagerelease.History `json:"release,omitempty"`
+	PendingRelease   *imagerelease.History `json:"pendingRelease,omitempty"`
 }
 
 type RetiredOrdinary struct {
@@ -151,6 +155,8 @@ type Plan struct {
 	ImageDigest [32]byte  `json:"imageDigest,omitzero"`
 	AllowDropV1 bool      `json:"allowDropV1,omitempty"`
 	Reuse       bool      `json:"reuse,omitempty"`
+	SystemID    string    `json:"systemId,omitempty"`
+	ReleaseID   string    `json:"releaseId,omitempty"`
 }
 
 type Transaction struct {
@@ -247,7 +253,7 @@ func (catalog Catalog) validateLegacy() error {
 		len(catalog.Versions) == 0 || len(catalog.Versions) > maxVersions || catalog.Latest >= VersionID(len(catalog.Versions)) {
 		return ErrInvalid
 	}
-	if catalog.Published != 0 || catalog.LastGeneration != 0 || len(catalog.Detached) != 0 || len(catalog.OldOrdinary) != 0 || len(catalog.RetiredDrafts) != 0 || catalog.LegacyBackup != nil || catalog.MigratedActiveID != "" {
+	if catalog.Published != 0 || catalog.LastGeneration != 0 || len(catalog.Detached) != 0 || len(catalog.OldOrdinary) != 0 || len(catalog.RetiredDrafts) != 0 || catalog.LegacyBackup != nil || catalog.MigratedActiveID != "" || catalog.Release != nil || catalog.PendingRelease != nil {
 		return ErrInvalid
 	}
 	if _, ok := catalog.legacyIdentities(); !ok {

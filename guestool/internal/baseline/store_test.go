@@ -14,6 +14,7 @@ func TestDiskStoreCrashBoundaries(t *testing.T) {
 		for _, phase := range []string{"prepare", "commit"} {
 			t.Run(phase+"/"+step, func(t *testing.T) {
 				engine, disk := diskEngine(t)
+				engine.systemID = "win10-ltsc"
 				apply(t, engine, StartUpdate, Evidence{ActiveFileID: "draft", RetiredFileID: "legacy"})
 				var tx Transaction
 				evidence := Evidence{DraftFileID: "draft", RetiredFileID: "draft", Image: artifact("new-image"), Template: artifact("new-template")}
@@ -64,7 +65,16 @@ func TestDiskStoreCrashBoundaries(t *testing.T) {
 					if after.Latest != 1 || after.Draft != nil || after.Pending != nil || after.Versions[1].Image != evidence.Image {
 						t.Fatalf("reopened after completed rename: %+v", after)
 					}
+					if head, ok := after.ReleaseHistory().Latest(); !ok || head.Revision != 1 {
+						t.Fatalf("release and image pointer did not commit together: %+v", head)
+					}
+					if err := reopened.Commit(tx, evidence); !errors.Is(err, ErrStale) {
+						t.Fatalf("committed replay not stale: %v", err)
+					}
 					return
+				}
+				if _, ok := after.ReleaseHistory().Latest(); ok {
+					t.Fatal("release was visible before pointer commit")
 				}
 				if after.Latest != 0 || after.Draft == nil || after.Draft.FileID != "draft" {
 					t.Fatalf("unsafe recovered state: %+v", after)
@@ -84,6 +94,9 @@ func TestDiskStoreCrashBoundaries(t *testing.T) {
 				if phase == "commit" {
 					if err := reopened.Commit(*after.Pending, evidence); err != nil || load(t, reopened).Latest != 1 {
 						t.Fatalf("cannot commit reverified artifacts after reopen: %v", err)
+					}
+					if head, ok := load(t, reopened).ReleaseHistory().Latest(); !ok || head.Revision != 1 || head.LineageID != tx.ID {
+						t.Fatalf("replayed intent produced the wrong release: %+v", head)
 					}
 				}
 			})

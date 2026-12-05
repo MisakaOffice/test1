@@ -8,6 +8,10 @@ import (
 )
 
 func (host linuxHost) inspectESP(ctx context.Context, state identity) (result error) {
+	return host.withVerifiedBCD(ctx, state, func([]byte) error { return nil })
+}
+
+func (host linuxHost) withVerifiedBCD(ctx context.Context, state identity, use func([]byte) error) (result error) {
 	part := state.disk.parts[0]
 	if err := probeFS(ctx, part.path, "vfat", ""); err != nil {
 		return err
@@ -63,7 +67,10 @@ func (host linuxHost) inspectESP(ctx context.Context, state identity) (result er
 	if err != nil {
 		return err
 	}
-	return checkBCD(host.registered, hive.readElement)
+	if err := checkBCD(host.registered, hive.readElement); err != nil {
+		return err
+	}
+	return use(data)
 }
 
 func readESPFile(root *os.Root, name string) ([]byte, error) {

@@ -14,8 +14,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	"clouddesktop/guestool/internal/imagegrant"
 )
 
 const portableJobRoot = "/run/cloudos-portable-jobs"
@@ -97,11 +95,6 @@ func startPortableJob(req portableRequest) (any, error) {
 	}
 	if len(entries) > 1024 {
 		return nil, errors.New("过多近期映像传输记录")
-	}
-	if !debugImageActions {
-		if err = imagegrant.Consume(req.System, req.Operation); err != nil {
-			return nil, err
-		}
 	}
 	var entropy [16]byte
 	if _, err = rand.Read(entropy[:]); err != nil {

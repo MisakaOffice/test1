@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { contextBridge, dialog, ipcMain, ipcRenderer } from "electron";
-import { createHash } from "node:crypto";
 import type { CloudOSRuntimeApi } from "../src/cloudos/types";
 
 const { execRuntimeFile } = vi.hoisted(() => ({ execRuntimeFile: vi.fn() }));
@@ -267,13 +266,12 @@ describe("CloudOS Electron main configuration", () => {
 
   it("confirms a concrete version before applying a destructive change to the default version", async () => {
     connectIpc();
-    vi.stubEnv("CLOUDOS_LAYER_ADMIN_PASSWORD_SHA256", createHash("sha256").update("secret").digest("hex"));
     vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response: 1, checkboxChecked: false });
     execRuntimeFile
       .mockResolvedValueOnce(runtimeOutput("layer-list", layerInfo))
       .mockResolvedValueOnce(runtimeOutput("layer-reset", layerInfo));
 
-    await expect(bridge.layerReset(layerSelection, "secret")).resolves.toMatchObject({ ok: true, version: "v2" });
+    await expect(bridge.layerReset(layerSelection)).resolves.toMatchObject({ ok: true, version: "v2" });
     expect(vi.mocked(dialog.showMessageBox).mock.calls[0]?.at(-1)).toMatchObject({ detail: expect.stringContaining("版本：v2") });
     expect(execRuntimeFile.mock.calls.map(([, args]) => args)).toEqual([
       ["layer-list", "--systems-dir", "/tci/systems", "--system-id", "school-win", "--role", "guest"],
@@ -281,30 +279,28 @@ describe("CloudOS Electron main configuration", () => {
     ]);
   });
 
-  it("requires configured administrator credentials and native confirmation for layer writes", async () => {
+  it("uses native confirmation, not operator credentials, for layer writes", async () => {
     connectIpc();
     const password = "test-admin-password";
     const publish = { ...layerSelection, role: "admin" as const, version: "v2", newVersion: "v3" };
     const reset = { ...layerSelection, role: "user" as const, version: "v1" };
 
     vi.stubEnv("CLOUDOS_LAYER_ADMIN_PASSWORD_SHA256", "");
-    await expect(bridge.layerPublish(publish, password)).resolves.toMatchObject({ ok: false, errorCode: "layer-admin-unconfigured" });
-    vi.stubEnv("CLOUDOS_LAYER_ADMIN_PASSWORD_SHA256", createHash("sha256").update(password).digest("hex"));
-    await expect(bridge.layerReset(reset, "wrong-password")).resolves.toMatchObject({ ok: false, errorCode: "layer-admin-required" });
     await expect(ipcRenderer.invoke("cloudos:layer-publish", { ...publish, confirmed: true }, password)).resolves.toMatchObject({ ok: false, errorCode: "invalid-request" });
+    await expect(ipcRenderer.invoke("cloudos:layer-reset", reset, { confirmed: true })).resolves.toMatchObject({ ok: false, errorCode: "invalid-request" });
     expect(dialog.showMessageBox).not.toHaveBeenCalled();
     expect(execRuntimeFile).not.toHaveBeenCalled();
 
     vi.mocked(dialog.showMessageBox).mockResolvedValueOnce({ response: 0, checkboxChecked: false });
-    await expect(bridge.layerPublish(publish, password)).resolves.toMatchObject({ ok: false, errorCode: "cancelled" });
+    await expect(bridge.layerPublish(publish)).resolves.toMatchObject({ ok: false, errorCode: "cancelled" });
     expect(execRuntimeFile).not.toHaveBeenCalled();
 
     vi.mocked(dialog.showMessageBox).mockResolvedValue({ response: 1, checkboxChecked: false });
     execRuntimeFile
       .mockResolvedValueOnce(runtimeOutput("layer-publish", { ...layerInfo, role: "admin", version: "v3", versions: ["v1", "v2", "v3"], image: "v3.qcow2" }))
       .mockResolvedValueOnce(runtimeOutput("layer-reset", { ...layerInfo, role: "user", version: "v1", image: "v1-user.qcow2" }));
-    await expect(bridge.layerPublish(publish, password)).resolves.toMatchObject({ ok: true, version: "v3" });
-    await expect(bridge.layerReset(reset, password)).resolves.toMatchObject({ ok: true, version: "v1", role: "user" });
+    await expect(bridge.layerPublish(publish)).resolves.toMatchObject({ ok: true, version: "v3" });
+    await expect(ipcRenderer.invoke("cloudos:layer-reset", reset, password)).resolves.toMatchObject({ ok: true, version: "v1", role: "user" });
     expect(vi.mocked(dialog.showMessageBox).mock.calls.map((args) => args.at(-1))).toEqual([
       expect.objectContaining({ title: "发布新版本", detail: expect.stringContaining("v3"), defaultId: 0, cancelId: 0 }),
       expect.objectContaining({ title: "发布新版本", detail: expect.stringContaining("v3"), defaultId: 0, cancelId: 0 }),
@@ -314,6 +310,14 @@ describe("CloudOS Electron main configuration", () => {
       ["layer-publish", "--systems-dir", "/tci/systems", "--system-id", "school-win", "--role", "admin", "--version", "v2", "--new-version", "v3"],
       ["layer-reset", "--systems-dir", "/tci/systems", "--system-id", "school-win", "--role", "user", "--version", "v1"]
     ]);
+  });
+
+  it("rejects layer mutations from an untrusted renderer without showing confirmation", async () => {
+    connectIpc("https://example.test/");
+    await expect(ipcRenderer.invoke("cloudos:layer-reset", { ...layerSelection, version: "v2" }, "legacy"))
+      .resolves.toMatchObject({ ok: false, errorCode: "untrusted-renderer" });
+    expect(dialog.showMessageBox).not.toHaveBeenCalled();
+    expect(execRuntimeFile).not.toHaveBeenCalled();
   });
 
   it("fails closed on malformed layer output and preserves a structured Go failure", async () => {
@@ -394,16 +398,9 @@ describe("CloudOS Electron main configuration", () => {
     }
   );
 
-  it("requires trusted maintenance authorization and a fresh native confirmation for prepare and reset", async () => {
+  it("requires fresh local confirmation, not an operator session, for prepare and reset", async () => {
     connectIpc();
     const selected = { ...nativeSelection, version: "v2", role: "guest" } as const;
-    await expect(bridge.nativePrepare(selected)).resolves.toMatchObject({ ok: false, errorCode: "native-admin-required" });
-    await expect(bridge.nativeReset(selected)).resolves.toMatchObject({ ok: false, errorCode: "native-admin-required" });
-    await expect(bridge.nativeStart({ ...selected, role: "admin" })).resolves.toMatchObject({ ok: false, errorCode: "native-admin-required" });
-    expect(execRuntimeFile).not.toHaveBeenCalled();
-    expect(dialog.showMessageBox).not.toHaveBeenCalled();
-
-    vi.stubEnv("CLOUDOS_NATIVE_ADMIN_AUTHORIZED", "1");
     vi.mocked(dialog.showMessageBox).mockResolvedValueOnce(cancel).mockResolvedValueOnce(confirm).mockResolvedValueOnce(confirm);
     execRuntimeFile
       .mockResolvedValueOnce(runtimeOutput("native-prepare", { ...nativePending, version: "v2", role: "guest" }))
@@ -421,6 +418,14 @@ describe("CloudOS Electron main configuration", () => {
     expect(vi.mocked(dialog.showMessageBox).mock.calls.at(-1)?.at(-1)).toMatchObject({
       detail: expect.stringContaining("保留个人数据盘"), defaultId: 0, cancelId: 0
     });
+  });
+
+  it("confirms starting the admin work layer without a maintenance session", async () => {
+    connectIpc();
+    execRuntimeFile.mockResolvedValueOnce(runtimeOutput("native-status", { ...nativeReady, role: "admin" }));
+    vi.mocked(dialog.showMessageBox).mockResolvedValueOnce(cancel);
+    await expect(bridge.nativeStart({ ...nativeSelection, role: "admin" })).resolves.toMatchObject({ ok: false, errorCode: "cancelled" });
+    expect(executedArgs()).toEqual([["native-status", "--system-id", "school-win", "--role", "admin"]]);
   });
 
   it("rechecks readiness and only arms a single confirmed reboot after native-start", async () => {
@@ -465,7 +470,6 @@ describe("CloudOS Electron main configuration", () => {
 
   it("does not reset a moving default when the runtime cannot identify its current version", async () => {
     connectIpc();
-    vi.stubEnv("CLOUDOS_NATIVE_ADMIN_AUTHORIZED", "1");
     execRuntimeFile.mockResolvedValueOnce(runtimeOutput("native-status", nativePending));
 
     await expect(bridge.nativeReset(nativeSelection)).resolves.toMatchObject({ ok: false, errorCode: "native-version-required" });
@@ -559,11 +563,9 @@ describe("CloudOS Electron main configuration", () => {
     await expect(bridge.nativeStatus(nativeSelection)).resolves.toMatchObject({ ok: false });
   });
 
-  it("requires an authorized, explicitly confirmed administrator export from a concrete source version", async () => {
+  it("requires an explicitly confirmed export from a concrete admin work layer", async () => {
     connectIpc();
     const source = { ...nativeSelection, version: "v2", role: "admin", name: "v3" } as const;
-    await expect(bridge.nativeSnapshot(source)).resolves.toMatchObject({ ok: false, errorCode: "native-admin-required" });
-    vi.stubEnv("CLOUDOS_NATIVE_ADMIN_AUTHORIZED", "1");
     for (const payload of [
       { ...source, role: "user" }, { ...source, version: undefined }, { ...source, name: "../v3" },
       { ...source, name: "--help" }, { ...source, handoff: "/tmp/export" }, { ...source, ownerId: "other" }

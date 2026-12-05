@@ -1,16 +1,20 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import DesktopOperationProgress from "./DesktopOperationProgress.vue";
+import LanTransferPanel from "./LanTransferPanel.vue";
 import PortableImagePanel from "./PortableImagePanel.vue";
+import { formatLanRevision } from "./lan-types";
+import type { CloudOSLanSnapshot } from "./lan-types";
 import { CLOUDOS_PORTABLE_ACTIONS } from "./portable-types";
 import type { CloudOSPortableAction } from "./portable-types";
 import {
-  CLOUDOS_DESKTOP_IMAGE_ACTIONS, CLOUDOS_FACTORY_BASELINE_ID, canRunCloudOSDesktopImage, cloudOSDesktopImageStartsWindows,
+  CLOUDOS_DESKTOP_IMAGE_ACTIONS, CLOUDOS_FACTORY_BASELINE_ID, canRunCloudOSDesktopImage, cloudOSDesktopImageNeedsGrant, cloudOSDesktopImageStartsWindows,
   cloudOSImageUpdateSource, cloudOSPendingRollbackId, cloudOSPublishedSlots, isCloudOSDesktopImageUpdates, isCloudOSDesktopRestoreProgress,
   isCloudOSDesktopSnapshotName, isCloudOSDesktopSnapshotProgress
 } from "./simple-types";
 import type { CloudOSDesktopImageOperation, CloudOSDesktopRestoreProgress, CloudOSDesktopSnapshot, CloudOSDesktopSnapshotProgress } from "./simple-types";
 import type { CloudOSRuntimeApi, CloudOSSystem } from "./types";
+import { hasText, isRecord, isUniqueList, maintenanceError, requestMaintenance } from "./maintenance";
 
 type DesktopResult = Awaited<ReturnType<CloudOSRuntimeApi["desktopStatus"]>>;
 type DesktopStatus = Extract<DesktopResult, { ok: true }>;
@@ -18,7 +22,21 @@ type SystemIdentity = Pick<CloudOSSystem, "id" | "name">;
 type Operation = "discover" | "status" | "start" | "mode" | "create" | "rollback" | "image";
 type RestoreOperation = "start" | "rollback";
 
-const props = defineProps<{ runtime: CloudOSRuntimeApi }>();
+const props = defineProps<{ runtime: CloudOSRuntimeApi; initialSystemId?: string; listImports?: boolean }>();
+const emit = defineEmits<{selected: [id: string]; manage: [instanceId: string]}>();
+type ImportedSystem = {instanceId: string; name: string; osType: string; version: string};
+const imports = shallowRef<ImportedSystem[]>([]);
+const importError = ref("");
+const inspected = shallowRef<ImportedSystem>();
+async function loadImports() {
+  try {
+    const data = await requestMaintenance("pool-inventory");
+    if (!isRecord(data) || data.schemaVersion !== 1 || !isUniqueList(data.systems,
+      (item): item is ImportedSystem => isRecord(item) && typeof item.instanceId === "string" && /^[a-f0-9]{32}$/.test(item.instanceId) &&
+        hasText(item.name) && hasText(item.osType) && hasText(item.version), item => item.instanceId)) throw new Error("返回的系统列表无效。");
+    imports.value = data.systems;
+  } catch (cause) { importError.value = maintenanceError(cause); }
+}
 const systems = shallowRef<SystemIdentity[]>([]);
 const systemId = ref("");
 const desktop = shallowRef<DesktopStatus>();
@@ -28,6 +46,9 @@ const error = shallowRef<{ operation: Operation; message: string }>();
 const needsCheck = ref(false);
 const startRequested = ref(false);
 const showImageSettings = ref(false);
+const showLan = ref(false);
+const resumeLan = shallowRef<CloudOSLanSnapshot>();
+const checkingLan = ref(props.runtime.uiMode === "boot-selector");
 const portableAction = ref<CloudOSPortableAction>();
 const imageNotice = ref("");
 const showSnapshots = ref(false);
@@ -41,6 +62,7 @@ const rolledBackSnapshot = shallowRef<CloudOSDesktopSnapshot>();
 let requestId = 0;
 let waitTimer: ReturnType<typeof setTimeout> | undefined;
 const waitMs = 30_000;
+const imageGrantHint = "请让管理员在本机 root 终端运行对应命令，授权仅可使用一次，有效期为 2 分钟。请勿在界面输入密码。";
 
 const selectedSystem = computed(() => systems.value.find((system) => system.id === systemId.value));
 const selectedSnapshot = computed(() => desktop.value?.snapshots.find((snapshot) => snapshot.id === snapshotId.value));
@@ -57,11 +79,11 @@ const baseline = computed(() => {
   if (!current?.baseline) return;
   return current.factoryBaseline?.id === current.baseline ? current.factoryBaseline : current.snapshots.find((snapshot) => snapshot.id === current.baseline);
 });
-const locked = computed(() => startRequested.value || !!portableAction.value || (pending.value !== undefined && pending.value !== "status"));
+const locked = computed(() => startRequested.value || showLan.value || checkingLan.value || !!portableAction.value || (pending.value !== undefined && pending.value !== "status"));
 const canEdit = computed(() => !!desktop.value && !pending.value && !locked.value && !needsCheck.value);
 const snapshotBlocked = computed(() => !imageUpdates.value && !factoryBaseline.value && desktop.value?.canSnapshot === false);
 const pendingRollbackId = computed(() => desktop.value && cloudOSPendingRollbackId(desktop.value));
-const canStart = computed(() => canEdit.value && desktop.value?.ready === true &&
+const canStart = computed(() => !inspected.value && canEdit.value && desktop.value?.ready === true &&
   (!!imageUpdates.value || desktop.value.mode === "keep" || (!!baseline.value && (desktop.value.canSnapshot || !!factoryBaseline.value))));
 const canRecheck = computed(() => !pending.value && !locked.value &&
   (needsCheck.value || desktop.value?.ready === false || snapshotBlocked.value));
@@ -153,8 +175,8 @@ function snapshotFailure(name: string, message: string, code: unknown): string {
   return `快照「${name}」创建未确认：${message} ${nextStep}`;
 }
 
-function failureMessage(operation: Operation, message: string, code: unknown): string {
-  if (operation === "image") return imageUpdates.value?.debugNoGrant ? `${message} 请重新检查映像状态。` : `${message} 请重新检查映像状态；如需重试，请确认本地授权仍有效。`;
+function failureMessage(operation: Operation, message: string, code: unknown, imageNeedsGrant: boolean): string {
+  if (operation === "image") return imageNeedsGrant ? `${message} 请重新检查映像状态；如需重试，请确认本地授权仍有效。` : `${message} 请重新检查映像状态。`;
   if (operation !== "discover" && (code === "snapshot-blocked" || legacySnapshotRefusals.has(message.trim()))) {
     const refusal = describeSnapshotRefusal(message);
     return `${refusal.reason} ${refusal.nextStep}`;
@@ -162,7 +184,7 @@ function failureMessage(operation: Operation, message: string, code: unknown): s
   return operation === "create" && snapshotCreation.value ? snapshotFailure(snapshotCreation.value.name, message, code) : message;
 }
 
-async function run<Result>(operation: Operation, invoke: () => Promise<Result>, apply: (result: Result) => void): Promise<void> {
+async function run<Result>(operation: Operation, invoke: () => Promise<Result>, apply: (result: Result) => void, imageNeedsGrant = true): Promise<void> {
   const request = ++requestId;
   clearTimeout(waitTimer);
   slowOperation.value = false;
@@ -191,7 +213,7 @@ async function run<Result>(operation: Operation, invoke: () => Promise<Result>, 
     const message = cause instanceof Error && cause.message ? cause.message : "操作未完成，请重新检查系统。";
     error.value = {
       operation,
-      message: failureMessage(operation, message, cause instanceof Error ? cause.cause : undefined)
+      message: failureMessage(operation, message, cause instanceof Error ? cause.cause : undefined, imageNeedsGrant)
     };
   } finally {
     if (request === requestId) {
@@ -206,7 +228,8 @@ async function run<Result>(operation: Operation, invoke: () => Promise<Result>, 
 function runDesktop(
   operation: Exclude<Operation, "discover">,
   invoke: (id: string) => Promise<DesktopResult>,
-  onSuccess?: (status: DesktopStatus) => void
+  onSuccess?: (status: DesktopStatus) => void,
+  imageNeedsGrant?: boolean
 ): void {
   const id = systemId.value;
   void run(operation, () => invoke(id), (result) => {
@@ -234,7 +257,7 @@ function runDesktop(
     needsCheck.value = false;
     if (!selectedRestorePoint.value) snapshotId.value = "";
     onSuccess?.(result);
-  });
+  }, imageNeedsGrant);
 }
 
 function checkDesktop(): void {
@@ -243,8 +266,18 @@ function checkDesktop(): void {
 }
 
 function selectSystem(id: string): void {
-  if (locked.value || id === systemId.value || !systems.value.some((system) => system.id === id)) return;
+  if (locked.value) return;
+  const imported = imports.value.find(item => `pool:${item.instanceId}` === id);
+  if (imported) {
+    inspected.value = imported;
+    showImageSettings.value = false;
+    showSnapshots.value = false;
+    return;
+  }
+  if ((!inspected.value && id === systemId.value) || !systems.value.some((system) => system.id === id)) return;
+  inspected.value = undefined;
   systemId.value = id;
+  emit("selected", id);
   desktop.value = undefined;
   showImageSettings.value = false;
   showSnapshots.value = false;
@@ -260,8 +293,9 @@ function discoverSystems(): void {
     if (!("systems" in result)) throw new Error(result.message);
     systems.value = result.systems.map(({ id, name }) => ({ id, name }));
     needsCheck.value = false;
-    if (systems.value.length === 1) {
-      systemId.value = systems.value[0].id;
+    const initial = systems.value.find(system => system.id === props.initialSystemId);
+    if (initial || (!props.initialSystemId && systems.value.length === 1)) {
+      systemId.value = (initial ?? systems.value[0]).id;
       runDesktop("status", (id) => props.runtime.desktopStatus(id));
     }
   });
@@ -287,7 +321,8 @@ function startDesktop(): void {
 }
 
 function runImage(operation: CloudOSDesktopImageOperation): void {
-  if (!canEdit.value || !imageActions.value.includes(operation)) return;
+  const updates = imageUpdates.value;
+  if (!canEdit.value || !updates || !imageActions.value.includes(operation)) return;
   runDesktop("image", (id) => props.runtime.desktopImage(id, operation), (result) => {
     if (cloudOSDesktopImageStartsWindows(operation)) {
       startRequested.value = true;
@@ -295,7 +330,7 @@ function runImage(operation: CloudOSDesktopImageOperation): void {
       const action = operation === "rollback" ? "切换默认启动" : CLOUDOS_DESKTOP_IMAGE_ACTIONS[operation];
       imageNotice.value = `${action}已完成。默认启动：${result.imageUpdates?.version}。`;
     }
-  });
+  }, cloudOSDesktopImageNeedsGrant(updates, operation));
 }
 
 function openPortable(action: CloudOSPortableAction): void {
@@ -307,6 +342,16 @@ function openPortable(action: CloudOSPortableAction): void {
 function closePortable(recheck: boolean): void {
   portableAction.value = undefined;
   if (recheck) checkDesktop();
+}
+
+function closeLan(recheck: boolean): void {
+  showLan.value = false;
+  resumeLan.value = undefined;
+  if (recheck) {
+    desktop.value = undefined;
+    systemId.value = "";
+    discoverSystems();
+  }
 }
 
 function keepChanges(): void {
@@ -375,7 +420,23 @@ function rollbackSnapshot(): void {
   });
 }
 
-onMounted(discoverSystems);
+onMounted(async () => {
+  discoverSystems();
+  if (props.listImports) void loadImports();
+  if (!checkingLan.value) return;
+  try {
+    const state = await props.runtime.desktopLan("status", {});
+    if (state.ok && (state.result.role !== "off" || state.result.phase === "registering")) {
+      resumeLan.value = state.result;
+      showImageSettings.value = true;
+      showLan.value = true;
+    }
+  } catch {
+    return;
+  } finally {
+    checkingLan.value = false;
+  }
+});
 onBeforeUnmount(() => {
   requestId++;
   clearTimeout(waitTimer);
@@ -387,21 +448,27 @@ onBeforeUnmount(() => {
     <section class="desktop-panel" aria-labelledby="desktop-title">
       <header>
         <p class="eyebrow">CloudOS</p>
-        <h1 id="desktop-title">{{ selectedSystem?.name ?? "启动桌面" }}</h1>
+        <h1 id="desktop-title">{{ inspected?.name ?? selectedSystem?.name ?? "启动桌面" }}</h1>
       </header>
 
       <select
-        v-if="systems.length > 1"
-        :value="systemId"
+        v-if="systems.length > 1 || imports.length"
+        :value="inspected ? `pool:${inspected.instanceId}` : systemId"
         :disabled="locked"
         aria-label="选择系统"
         @change="selectSystem(($event.target as HTMLSelectElement).value)"
       >
         <option value="" disabled>请选择系统</option>
         <option v-for="system in systems" :key="system.id" :value="system.id">{{ system.name }}</option>
+        <option v-for="item in imports" :key="`pool:${item.instanceId}`" :value="`pool:${item.instanceId}`">{{ item.name }} · {{ item.version }} · {{item.instanceId.slice(-8)}}</option>
       </select>
 
       <button class="start" type="button" data-action="start" :disabled="!canStart" @click="startDesktop">启动系统</button>
+      <p v-if="importError" class="error" role="alert">无法读取已导入的系统：{{ importError }}</p>
+      <template v-if="inspected"><p class="hint">{{ inspected.osType }} · {{ inspected.version }} · 尚未配置独立原生引导，不能启动。</p>
+        <button type="button" @click="emit('manage',inspected.instanceId)">管理此系统</button>
+      </template>
+      <template v-else>
       <p v-if="imageUpdates" class="hint">还原至：{{ imageUpdates.version }} · C: 更改仅本次有效，个人数据盘不受影响。</p>
 
       <DesktopOperationProgress v-if="restoring?.operation === 'start'" status-id="desktop-restore-status" :progress="restoring.progress" class="progress-feedback">
@@ -419,37 +486,48 @@ onBeforeUnmount(() => {
         重新检查
       </button>
 
-      <div v-if="imageUpdates && !startRequested" class="desktop-settings">
-        <button type="button" data-action="image-settings" :aria-expanded="showImageSettings" :disabled="!!pending || !!portableAction"
+      <div v-if="!startRequested" class="desktop-settings">
+        <button type="button" data-action="image-settings" :aria-expanded="showImageSettings" :disabled="!!pending || !!portableAction || showLan || checkingLan"
           :aria-controls="showImageSettings ? 'desktop-images' : undefined" @click="showImageSettings = !showImageSettings">
           映像管理
         </button>
         <section v-if="showImageSettings" id="desktop-images" class="snapshots" aria-labelledby="images-title">
-          <h2 id="images-title">还原点</h2>
+          <h2 id="images-title">映像管理</h2>
+          <LanTransferPanel v-if="showLan" :runtime="runtime" :initial-state="resumeLan" @close="closeLan" />
+          <button v-else type="button" data-action="image-lan" :disabled="!!pending || !!portableAction" @click="showLan = true">局域网同传</button>
+          <div v-if="imageUpdates && !showLan" class="desktop-settings">
           <ul class="image-slots" aria-label="已发布还原点">
             <li v-for="slot in cloudOSPublishedSlots(imageUpdates)" :key="slot">
-              {{ slot }} · {{ slot === "V0" ? "出厂母版" : "最新已发布更新" }}<strong v-if="slot === imageUpdates.version"> · 默认启动</strong>
+              {{ slot === "V1" && imageUpdates.publishedRevision ? formatLanRevision(imageUpdates.publishedRevision) : slot }} ·
+              {{ slot === "V0" ? "出厂母版" : imageUpdates.publishedRevision ? "最新已发布更新" : "最新已发布更新（旧版／待比对）" }}<strong v-if="slot === imageUpdates.version"> · 默认启动</strong>
+              <small v-if="slot === 'V1' && imageUpdates.publishedReleaseId" class="hint image-release-id">发布 ID：<code>{{ imageUpdates.publishedReleaseId }}</code></small>
             </li>
           </ul>
           <p class="hint">{{ imageUpdates.draft ? "有未发布的更新草稿。正常启动仍使用已发布映像。" : `没有更新草稿。更新映像会从 ${cloudOSImageUpdateSource(imageUpdates)} 创建独立草稿。` }}</p>
-          <p v-if="imageUpdates.debugNoGrant" class="hint" id="image-authorization">调试版：映像操作免授权，可直接点击。</p>
-          <p v-else class="hint" id="image-authorization">请让管理员在本机 root 终端运行对应命令，授权仅可使用一次，有效期为 2 分钟。请勿在界面输入密码。</p>
+          <p class="hint" id="image-authorization">{{ imageUpdates.debugNoGrant ? "核对操作影响后，请在本机确认。" :
+            imageUpdates.updateWorkflowNoGrant ? "更新、继续更新、发布和放弃更新无需一次性授权。" : imageGrantHint }}</p>
           <ul class="image-actions" aria-describedby="image-authorization">
             <li v-for="operation in imageActions" :key="operation">
-              <button type="button" :data-action="`image-${operation}`" :disabled="!canEdit" @click="runImage(operation)">
+              <button type="button" :data-action="`image-${operation}`" :disabled="!canEdit"
+                :aria-describedby="operation === 'rollback' && imageUpdates.updateWorkflowNoGrant && !imageUpdates.debugNoGrant ? 'image-rollback-authorization' : undefined"
+                @click="runImage(operation)">
                 {{ operation === "rollback" ? `切换到 ${imageUpdates.previous}` : CLOUDOS_DESKTOP_IMAGE_ACTIONS[operation] }}
               </button>
-              <code v-if="!imageUpdates.debugNoGrant" class="hint">cloudos-image-authorize {{ systemId }} {{ operation }}</code>
+              <template v-if="cloudOSDesktopImageNeedsGrant(imageUpdates, operation)">
+                <code class="hint">cloudos-image-authorize {{ systemId }} {{ operation }}</code>
+                <span v-if="operation === 'rollback' && imageUpdates.updateWorkflowNoGrant" id="image-rollback-authorization" class="hint">{{ imageGrantHint }}</span>
+              </template>
             </li>
           </ul>
           <div v-if="!portableAction" class="mode-buttons" aria-label="移动盘映像" role="group">
             <button v-for="(title, action) in CLOUDOS_PORTABLE_ACTIONS" :key="action" type="button" :data-action="`image-${action}`" :disabled="!canEdit" @click="openPortable(action)">{{ title }}</button>
           </div>
           <PortableImagePanel v-else :action="portableAction" :runtime="runtime" :system-id="systemId" :system-name="selectedSystem?.name ?? systemId" :updates="imageUpdates" @close="closePortable" />
+          </div>
         </section>
       </div>
 
-      <div v-else-if="desktop && !startRequested" class="desktop-settings">
+      <div v-if="desktop && !imageUpdates && !startRequested && !showLan" class="desktop-settings">
         <div class="settings-row">
           <div class="mode-buttons" role="group" aria-label="启动模式" aria-describedby="mode-hint">
             <button type="button" data-action="mode-keep" :aria-pressed="desktop.mode === 'keep'" :disabled="!canKeep" @click="keepChanges">
@@ -553,6 +631,7 @@ onBeforeUnmount(() => {
           </div>
         </section>
       </div>
+      </template>
     </section>
   </main>
 </template>
@@ -620,6 +699,7 @@ button:disabled, select:disabled, input:disabled { opacity: 0.55; }
 .settings-row input { flex: 1 1 10rem; min-width: 0; }
 .mode-buttons button[aria-pressed="true"] { border-color: var(--accent); background: #e8f3f8; color: var(--accent); }
 .snapshots, .rollback { padding-top: 0.75rem; border-top: 1px solid var(--line); }
+.image-release-id { display: block; overflow-wrap: anywhere; }
 .progress-feedback { padding: 0.75rem; border-radius: 0.5rem; background: #e8f3f8; overflow-wrap: anywhere; }
 .snapshot-list { display: grid; gap: 0.375rem; max-height: 13rem; overflow: auto; margin: 0; padding: 0; list-style: none; }
 .snapshot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 0.5rem; padding: 0.5rem; border-radius: 0.5rem; background: #f2f6f9; }

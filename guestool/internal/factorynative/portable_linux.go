@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"time"
@@ -32,96 +33,138 @@ func withPortableCatalog[T any](ctx context.Context, system string, action func(
 		return zero, errors.New("unexpected registered system")
 	}
 	host := linuxHost{registered}
-	return withNativeLock(registered, func() (T, error) {
-		state, err := host.identify(ctx)
-		if err != nil {
-			return zero, err
-		}
-		root, err := openSealDir(state.disk, false)
-		if err != nil {
-			return zero, err
-		}
-		defer root.Close()
-		seal, generation, err := readSeal(root)
-		if err != nil {
-			return zero, err
-		}
-		if err = seal.checkDeployment(registered, state.disk); err != nil {
-			return zero, err
-		}
-		key, err := versionCatalogKey(root, false)
-		if err != nil {
-			return zero, err
-		}
-		engine, err := baseline.Open(root, baseline.Binding{Installation: seal.Machine + ":" + seal.Disk, SealGeneration: generation}, key)
-		if err != nil {
-			return zero, err
-		}
-		catalog, err := engine.Load()
-		if err != nil {
-			return zero, err
-		}
-		if catalog.Pending != nil {
-			return zero, baseline.ErrPending
-		}
-		if catalog.IsLegacy() {
-			return zero, baseline.ErrMigrationRequired
-		}
-		return action(portableSession{versionStorage{host, state, seal}, engine, catalog})
-	})
+	return withNativeLock(registered, func() (T, error) { return openPortableSession(ctx, host, false, action) })
+}
+
+func openPortableSession[T any](ctx context.Context, host linuxHost, allowPending bool, action func(portableSession) (T, error)) (T, error) {
+	var zero T
+	registered := host.registered
+	if err := requireNoBlankIntent(); err != nil {
+		return zero, err
+	}
+	state, err := host.identify(ctx)
+	if err != nil {
+		return zero, err
+	}
+	root, err := openSealDir(state.disk, false)
+	if err != nil {
+		return zero, err
+	}
+	defer root.Close()
+	seal, generation, err := readSeal(root)
+	if err != nil {
+		return zero, err
+	}
+	if err = seal.checkDeployment(registered, state.disk); err != nil {
+		return zero, err
+	}
+	key, err := versionCatalogKey(root, false)
+	if err != nil {
+		return zero, err
+	}
+	engine, err := baseline.Open(root, baseline.Binding{Installation: seal.Machine + ":" + seal.Disk, SealGeneration: generation}, key, registered.systemID)
+	if err != nil {
+		return zero, err
+	}
+	catalog, err := engine.Load()
+	if err != nil {
+		return zero, err
+	}
+	if catalog.Pending != nil && !allowPending {
+		return zero, baseline.ErrPending
+	}
+	if catalog.IsLegacy() {
+		return zero, baseline.ErrMigrationRequired
+	}
+	return action(portableSession{versionStorage{host, state, seal}, engine, catalog})
 }
 
 func PortableExport(ctx context.Context, system string, use func(imagebundle.ExportRequest) error) error {
 	_, err := withPortableCatalog(ctx, system, func(session portableSession) (bool, error) {
-		catalog, store := session.catalog, session.store
-		base, ok := catalog.SlotVersion(baseline.V0)
-		if !ok {
-			return false, baseline.ErrInvalid
-		}
-		path := []baseline.Version{base}
-		if child, ok := catalog.SlotVersion(baseline.V1); ok {
-			path = append(path, child)
-		}
-		top := path[len(path)-1]
-		check := newVersionPreflight()
-		for _, v := range path {
-			if err := store.observe(ctx, check, v.ID.ImageName(), v.Image.FileID); err != nil {
-				return false, err
-			}
-		}
-		if err := store.observe(ctx, check, top.ID.TemplateName(), top.Template.FileID); err != nil {
-			return false, err
-		}
-		err := store.mount(ctx, false, true, func(mount versionMount) (resultErr error) {
-			if err := store.checkChain(ctx, mount, check, path, top.ID.TemplateName(), top.ID.TemplateName(), false, false, false); err != nil {
-				return err
-			}
-			req := imagebundle.ExportRequest{SystemID: system, DefaultSlot: imagebundle.Slot(catalog.LatestSlot())}
-			for _, v := range path {
-				object, err := check.open(mount, v.ID.ImageName())
-				if err != nil {
-					return err
-				}
-				defer func() { resultErr = errors.Join(resultErr, object.stable(mount), object.file.Close()) }()
-				source := imagebundle.Source{Reader: object.file, Size: object.info.Size(), SHA256: hex.EncodeToString(v.Image.ContentDigest[:])}
-				if v.ID == 0 {
-					req.V0 = source
-				} else {
-					req.V1 = &source
-				}
-			}
-			return use(req)
-		})
-		if err == nil {
-			err = store.confirmReferences(ctx, check)
-		}
-		return err == nil, err
+		return true, session.withPublished(ctx, false, nil, use)
 	})
 	return err
 }
 
+func (session portableSession) publishedPreflight(ctx context.Context) ([]baseline.Version, versionPreflight, error) {
+	catalog, store := session.catalog, session.store
+	base, ok := catalog.SlotVersion(baseline.V0)
+	if !ok {
+		return nil, versionPreflight{}, baseline.ErrInvalid
+	}
+	path := []baseline.Version{base}
+	if child, ok := catalog.SlotVersion(baseline.V1); ok {
+		path = append(path, child)
+	}
+	top := path[len(path)-1]
+	check := newVersionPreflight()
+	for _, v := range path {
+		if err := store.observe(ctx, check, v.ID.ImageName(), v.Image.FileID); err != nil {
+			return nil, check, err
+		}
+	}
+	if err := store.observe(ctx, check, top.ID.TemplateName(), top.Template.FileID); err != nil {
+		return nil, check, err
+	}
+	return path, check, nil
+}
+
+func (session portableSession) publishedSources(ctx context.Context, mount versionMount, path []baseline.Version, check versionPreflight, use func(imagebundle.ExportRequest) error) (resultErr error) {
+	store, catalog := session.store, session.catalog
+	top := path[len(path)-1]
+	if err := store.checkChain(ctx, mount, check, path, top.ID.TemplateName(), top.ID.TemplateName(), false, false, false); err != nil {
+		return err
+	}
+	req := imagebundle.ExportRequest{SystemID: store.host.registered.systemID, DefaultSlot: imagebundle.Slot(catalog.LatestSlot())}
+	if catalog.Release != nil {
+		release := catalog.ReleaseHistory()
+		req.Release = &release
+	}
+	for _, v := range path {
+		object, err := check.open(mount, v.ID.ImageName())
+		if err != nil {
+			return err
+		}
+		defer func() { resultErr = errors.Join(resultErr, object.stable(mount), object.file.Close()) }()
+		source := imagebundle.Source{Reader: io.NewSectionReader(object.file, 0, object.info.Size()), Size: object.info.Size(), SHA256: hex.EncodeToString(v.Image.ContentDigest[:])}
+		if v.ID == 0 {
+			req.V0 = source
+		} else {
+			req.V1 = &source
+		}
+	}
+	return use(req)
+}
+
+func (session portableSession) withPublished(ctx context.Context, write bool, setup func(versionMount) error, use func(imagebundle.ExportRequest) error) error {
+	path, check, err := session.publishedPreflight(ctx)
+	if err != nil {
+		return err
+	}
+	err = session.store.mount(ctx, write, true, func(mount versionMount) error {
+		if setup != nil {
+			if err := setup(mount); err != nil {
+				return err
+			}
+		}
+		return session.publishedSources(ctx, mount, path, check, use)
+	})
+	if err != nil {
+		return err
+	}
+	return session.store.confirmReferences(ctx, check)
+}
+
 func portableImportRequest(m imagebundle.Manifest) (baseline.ImportRequest, error) {
-	req := baseline.ImportRequest{Default: baseline.Slot(m.DefaultSlot), AllowDropV1: m.V1 == nil}
+	req := baseline.ImportRequest{Default: baseline.Slot(m.DefaultSlot), AllowDropV1: m.V1 == nil, Release: m.Release}
+	if m.Release != nil {
+		if m.V1 == nil {
+			return req, errors.New("release metadata requires V1")
+		}
+		if err := m.Release.Match(m.SystemID, m.V0.SHA256, m.V1.SHA256); err != nil {
+			return req, err
+		}
+	}
 	for _, pair := range []struct {
 		member *imagebundle.Member
 		digest *[32]byte
@@ -187,6 +230,10 @@ func InstallPortable(ctx context.Context, system, selection, token string, m ima
 }
 
 func (session portableSession) install(ctx context.Context, manifest imagebundle.Manifest, req baseline.ImportRequest, fill PortableFill) error {
+	return session.installCandidate(ctx, manifest, req, fill, nil, nil)
+}
+
+func (session portableSession) installCandidate(ctx context.Context, manifest imagebundle.Manifest, req baseline.ImportRequest, fill PortableFill, promote func(versionMount, string) error, restore func(context.Context, versionMount, baseline.Plan) error) error {
 	store, catalog, engine := session.store, session.catalog, session.engine
 	base, ok := catalog.SlotVersion(baseline.V0)
 	if !ok {
@@ -223,7 +270,11 @@ func (session portableSession) install(ctx context.Context, manifest imagebundle
 		if err := errors.Join(absentVersionFile(mount.boot, plan.Version.ImageName()), absentVersionFile(mount.boot, plan.Version.TemplateName())); err != nil {
 			return err
 		}
-		return mount.checkSpace(uint64(manifest.V0.VirtualSize) + uint64(manifest.V1.Size))
+		required := uint64(manifest.V0.VirtualSize)
+		if promote == nil {
+			required += uint64(manifest.V1.Size)
+		}
+		return mount.checkSpace(required)
 	}); err != nil {
 		return err
 	}
@@ -242,21 +293,29 @@ func (session portableSession) install(ctx context.Context, manifest imagebundle
 	if tx.Plan != plan {
 		return baseline.ErrPending
 	}
+	rollback := func() error { return session.abortImport(ctx, tx, check, restore) }
+	abort := func(cause error) error { return errors.Join(cause, rollback()) }
 	if manifest.V1 != nil {
 		var imageInode, templateInode uint64
 		err = store.mount(ctx, true, true, func(mount versionMount) (result error) {
 			name := plan.Version.ImageName()
-			image, err := mount.boot.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-			if err != nil {
-				return err
-			}
-			writeErr := fill(io.Discard, image)
-			err = errors.Join(writeErr, image.Sync(), image.Close())
-			if err != nil {
-				return err
-			}
-			if err = syncFactoryDir(mount.boot); err != nil {
-				return err
+			if promote != nil {
+				if err := promote(mount, name); err != nil {
+					return err
+				}
+			} else {
+				image, err := mount.boot.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+				if err != nil {
+					return err
+				}
+				writeErr := fill(io.Discard, image)
+				err = errors.Join(writeErr, image.Sync(), image.Close())
+				if err != nil {
+					return err
+				}
+				if err = syncFactoryDir(mount.boot); err != nil {
+					return err
+				}
 			}
 			imageProof, templateProof, err = store.freeze(ctx, mount, check, path, name, plan.Version.TemplateName())
 			if err != nil {
@@ -269,15 +328,15 @@ func (session portableSession) install(ctx context.Context, manifest imagebundle
 			return nil
 		})
 		if err != nil {
-			return session.abortImport(ctx, tx, check, err)
+			return abort(err)
 		}
 		imageRef, err := store.reference(ctx, plan.Version.ImageName(), imageInode)
 		if err != nil {
-			return session.abortImport(ctx, tx, check, err)
+			return abort(err)
 		}
 		templateRef, err := store.reference(ctx, plan.Version.TemplateName(), templateInode)
 		if err != nil {
-			return session.abortImport(ctx, tx, check, err)
+			return abort(err)
 		}
 		evidence.Image, evidence.Template = imageProof.bind(imageRef), templateProof.bind(templateRef)
 		next := baseline.Version{ID: plan.Version, Parent: 0, Image: evidence.Image, Template: evidence.Template}
@@ -287,27 +346,41 @@ func (session portableSession) install(ctx context.Context, manifest imagebundle
 			return store.checkChain(ctx, mount, check, append(path, next), next.ID.TemplateName(), next.ID.TemplateName(), true, true, true)
 		})
 		if err != nil {
-			return session.abortImport(ctx, tx, check, err)
+			return abort(err)
 		}
 	}
 	if err := store.confirmReferences(ctx, check); err != nil {
-		return session.abortImport(ctx, tx, check, err)
+		return abort(err)
 	}
-	if err := store.host.recheck(ctx, store.state); err != nil {
-		return baseline.ErrPending
-	}
-	if err := ctx.Err(); err != nil {
-		return session.abortImport(ctx, tx, check, err)
-	}
-	return engine.Commit(tx, evidence)
+	return finishPortableImport(ctx, func(ctx context.Context) error {
+		return store.host.recheck(ctx, store.state)
+	}, rollback, func() error { return engine.Commit(tx, evidence) })
 }
 
-func (session portableSession) abortImport(ctx context.Context, tx baseline.Transaction, check versionPreflight, cause error) error {
+func finishPortableImport(ctx context.Context, recheck func(context.Context) error, rollback, commit func() error) error {
+	recheckErr := recheck(ctx)
+	if cancelErr := ctx.Err(); cancelErr != nil {
+		cause := errors.Join(cancelErr, recheckErr)
+		if err := rollback(); err != nil {
+			return errors.Join(baseline.ErrPending, fmt.Errorf("portable import was not committed; rollback is unconfirmed after %v: %w", cause, err))
+		}
+		return cause
+	}
+	if recheckErr != nil {
+		return errors.Join(baseline.ErrPending, recheckErr)
+	}
+	if err := commit(); err != nil {
+		return fmt.Errorf("portable import commit outcome is unconfirmed: %w", err)
+	}
+	return nil
+}
+
+func (session portableSession) abortImport(ctx context.Context, tx baseline.Transaction, check versionPreflight, restore func(context.Context, versionMount, baseline.Plan) error) error {
 	if tx.Plan.Version != 0 {
 		delete(check.refs, tx.Plan.Version.ImageName())
 		delete(check.refs, tx.Plan.Version.TemplateName())
 	}
-	err := session.engine.Abort(tx, func(cat baseline.Catalog, actual baseline.Transaction) error {
+	return session.engine.Abort(tx, func(cat baseline.Catalog, actual baseline.Transaction) error {
 		if actual != tx || cat.Revision != session.catalog.Revision {
 			return baseline.ErrStale
 		}
@@ -316,9 +389,13 @@ func (session portableSession) abortImport(ctx context.Context, tx baseline.Tran
 		if err := session.store.host.recheck(clean, session.store.state); err != nil {
 			return err
 		}
+		if restore != nil {
+			if err := session.store.mount(clean, true, true, func(mount versionMount) error { return restore(clean, mount, tx.Plan) }); err != nil {
+				return err
+			}
+		}
 		return session.store.confirmReferences(clean, check)
 	})
-	return errors.Join(cause, err)
 }
 
 func recoverPortableImport(ctx context.Context, store versionStorage, engine *baseline.Engine, catalog baseline.Catalog) error {

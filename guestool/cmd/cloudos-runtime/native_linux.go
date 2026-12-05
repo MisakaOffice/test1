@@ -33,11 +33,11 @@ const nativeRegistry = "/var/lib/cloudos/userdisk"
 var nativeMounts = disklayout.Mounts{ESP: "/boot/efi", Cloud: "/", Cache: "/mnt/cloudos-wincache"}
 
 type desktopBinding struct {
-	UID     uint32   `json:"uid"`
-	Owner   string   `json:"owner_id"`
-	SID     string   `json:"windows_sid"`
-	Admin   bool     `json:"admin"`
-	Systems []string `json:"systems"`
+	UID         uint32   `json:"uid"`
+	Owner       string   `json:"owner_id"`
+	SID         string   `json:"windows_sid"`
+	LegacyAdmin bool     `json:"admin,omitempty"`
+	Systems     []string `json:"systems"`
 }
 type nativeConfig struct {
 	Protocol     int                 `json:"protocol"`
@@ -128,9 +128,6 @@ func callerBinding(conf nativeConfig) *desktopBinding {
 		}
 	}
 	return nil
-}
-func adminAuthorized(binding *desktopBinding, system string) bool {
-	return os.Getuid() == 0 && os.Geteuid() == 0 && os.Getenv("SUDO_UID") == "" || binding != nil && binding.Admin && slices.Contains(binding.Systems, system)
 }
 func firmware(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "/usr/sbin/efibootmgr", args...)
@@ -312,14 +309,14 @@ func nativeInstalled(ctx context.Context, command string, request nativeRequest)
 		}
 		return nil, err
 	}
+	if os.Geteuid() != 0 {
+		return failure("forbidden", errors.New("此操作仅可通过 CloudOS 本机特权运行时执行。"))
+	}
 	conf, err := readNativeConfig()
 	if err != nil {
 		return failure("unconfigured", fmt.Errorf("尚未登记单盘终端或登记无效：%w", err))
 	}
 	binding := callerBinding(conf)
-	if requiresNativeMaintenance(command, request.Role) && !adminAuthorized(binding, request.SystemID) {
-		return failure("forbidden", errors.New("此操作需要有权维护该系统的本机身份；界面角色不授予权限。"))
-	}
 	if err = disklayout.ValidateInstalled(ctx, nativeMounts, conf.Identity); err != nil {
 		return failure("layout-unverified", err)
 	}

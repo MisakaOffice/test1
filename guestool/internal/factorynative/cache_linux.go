@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -62,6 +63,10 @@ func openRegular(root *os.Root, name string, sizeLimit int64) (*os.File, os.File
 }
 
 func noAlternateType(path, name string, directory bool) error {
+	return checkNTFSObjectType(path, name, directory, !directory && strings.HasSuffix(name, ".vhdx") && !numberedVersionName(name, "blank-"))
+}
+
+func checkNTFSObjectType(path, name string, directory, nativeImage bool) error {
 	const superflags = 0x0400 | 0x4000
 	data := make([]byte, 4)
 	count, err := syscall.Getxattr(path+"/"+name, "system.ntfs_attrib", data)
@@ -70,6 +75,9 @@ func noAlternateType(path, name string, directory bool) error {
 	}
 	if (le.Uint32(data)&0x10 != 0) != directory {
 		return fmt.Errorf("unexpected NTFS directory flag on %s", name)
+	}
+	if nativeImage && le.Uint32(data)&(0x0200|0x0800) != 0 {
+		return fmt.Errorf("%s is NTFS sparse or compressed and cannot be used for native Windows boot", name)
 	}
 	return nil
 }

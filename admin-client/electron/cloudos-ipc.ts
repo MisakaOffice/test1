@@ -44,5 +44,19 @@ export const CLOUDOS_PORTABLE_IPC_CHANNELS = {
 } as const;
 
 export const CLOUDOS_DESKTOP_SNAPSHOT_PROGRESS_CHANNEL = "cloudos:desktop-snapshot-progress";
+export const CLOUDOS_LAN_IPC_CHANNELS = {
+  status: "cloudos:desktop-lan-status",
+  interfaces: "cloudos:desktop-lan-interfaces",
+  enter: "cloudos:desktop-lan-enter",
+  discover: "cloudos:desktop-lan-discover",
+  lookup: "cloudos:desktop-lan-lookup",
+  send: "cloudos:desktop-lan-send",
+  accept: "cloudos:desktop-lan-accept",
+  reject: "cloudos:desktop-lan-reject",
+  cancel: "cloudos:desktop-lan-cancel",
+  leave: "cloudos:desktop-lan-leave",
+  reference: "cloudos:desktop-lan-reference",
+  discard: "cloudos:desktop-lan-discard"
+} as const;
 export const CLOUDOS_DESKTOP_RESTORE_PROGRESS_CHANNEL = "cloudos:desktop-restore-progress";
 export type DesktopProgressCommand = "desktop-create" | "desktop-rollback" | "desktop-start";

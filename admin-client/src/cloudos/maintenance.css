@@ -1,0 +1,52 @@
+.maintenance-screen {
+  display: grid;
+  min-height: 100%;
+  box-sizing: border-box;
+  place-items: center;
+  padding: 24px;
+  background: #f3f6fb;
+}
+
+.maintenance-card {
+  display: grid;
+  gap: 16px;
+  width: min(100%, 720px);
+  box-sizing: border-box;
+  padding: clamp(18px, 4vw, 40px);
+  border: 1px solid #d7e1ee;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 16px 52px #1b355014;
+}
+
+.maintenance-card :is(h1, h2, p, ul, dl), .maintenance-form :is(h2, h3, p, ul, dl) { margin: 0; }
+.maintenance-eyebrow { color: #185db3; font-size: .8rem; font-weight: 750; letter-spacing: .12em; }
+
+.maintenance-form { display: grid; gap: 16px; min-width: 0; }
+.maintenance-form fieldset { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 14px; border: 1px solid #d7e1ee; border-radius: 8px; }
+.maintenance-card :is(button, select, input:not([type="checkbox"]):not([type="radio"])) {
+  min-height: 42px;
+  padding: 6px 12px;
+  border: 1px solid #a8bed9;
+  border-radius: 8px;
+  background: #fff;
+  color: #16344d;
+  font: inherit;
+}
+
+.maintenance-card button:not(:disabled) { cursor: pointer; }
+.maintenance-card button:not(:disabled):hover { background: #eef5ff; }
+.maintenance-card button:disabled { opacity: .58; }
+.maintenance-card button.maintenance-primary { background: #195cb5; color: #fff; border-color: #195cb5; }
+.maintenance-card button.maintenance-primary:not(:disabled):hover { background: #174987; }
+.maintenance-card [role="alert"] { color: #a1261f; overflow-wrap: anywhere; }
+.maintenance-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.maintenance-details { display: grid; gap: 6px 16px; grid-template-columns: auto minmax(0, 1fr); }
+.maintenance-details dd { margin: 0; overflow-wrap: anywhere; }
+.maintenance-warning { padding: 12px; border-inline-start: 3px solid #b45309; background: #fff5df; }
+.maintenance-option { display: flex; align-items: baseline; gap: 8px; }
+.maintenance-storage-link {
+  position: fixed; top: 14px; right: 20px; z-index: 2; padding: 8px 14px;
+  border: 1px solid #c2d0df; border-radius: 8px; background: white; cursor: pointer;
+}
+.maintenance-instances-link.maintenance-storage-link { right: 120px; }

@@ -92,6 +92,45 @@ type fullDifferencingFile struct {
 	failure string
 }
 
+type denseNativeFile struct{ *os.File }
+
+func (file denseNativeFile) WriteAt(data []byte, offset int64) (int, error) {
+	info, err := file.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if offset > info.Size() {
+		return 0, errors.New("write would create an NTFS hole")
+	}
+	return file.File.WriteAt(data, offset)
+}
+
+func (file denseNativeFile) Truncate(size int64) error {
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if size > info.Size() {
+		return errors.New("truncate would create an NTFS hole")
+	}
+	return file.File.Truncate(size)
+}
+
+func TestNativeChildLayoutNeverCreatesHoles(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "native-*.vhdx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	err = WriteDifferencing(t.Context(), denseNativeFile{file}, testDifferencingOptions(t), slices.Values([]uint64{1}), func(_ uint64, data []byte) (bool, error) {
+		data[0] = 1
+		return true, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (file fullDifferencingFile) WriteAt(data []byte, offset int64) (int, error) {
 	if file.failure == "payload" && offset >= 4*MiB {
 		return 0, syscall.ENOSPC

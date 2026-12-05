@@ -6,7 +6,6 @@ ConditionFileIsExecutable=/usr/bin/electron
 ConditionPathExists=/opt/tci/cloudos/admin-client/package.json
 
 [Service]
-EnvironmentFile=-/etc/tci/layer-admin.env
 Type=simple
 User=tci
 Group=tci
@@ -21,7 +20,7 @@ Environment=CLOUDOS_UI_MODE=boot-selector
 # is owned by the Go runtime below.
 Environment=CLOUDOS_RUNTIME=/usr/local/libexec/cloudos-runtime
 Environment=CLOUDOS_RUNTIME_SUDO=1
-Environment=ELECTRON_DISABLE_SANDBOX=1
+UnsetEnvironment=ELECTRON_DISABLE_SANDBOX
 # cloudos-runtime is the service entry point; it launches the fixed Electron
 # binary directly without a shell or user-provided executable path.
 ExecStartPre=/usr/local/libexec/cloudos-runtime wait-x

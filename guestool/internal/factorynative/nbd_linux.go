@@ -82,8 +82,12 @@ func withReadOnlyNBD(ctx context.Context, view *io.SectionReader, sector uint64,
 	if err != nil {
 		return err
 	}
+	configured := false
 	defer func() {
 		result = errors.Join(result, file.Close())
+		if configured {
+			result = errors.Join(result, waitNBDRelease(part.sys, 2*time.Second))
+		}
 	}()
 	sockets, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
 	if err != nil {
@@ -127,6 +131,7 @@ func withReadOnlyNBD(ctx context.Context, view *io.SectionReader, sector uint64,
 	if err := <-setup; err != nil {
 		return fmt.Errorf("configure kernel read-only NBD: %w", err)
 	}
+	configured = true
 	var driverDone bool
 	defer func() {
 		if !driverDone {
@@ -141,10 +146,6 @@ func withReadOnlyNBD(ctx context.Context, view *io.SectionReader, sector uint64,
 			}
 		}
 		result = errors.Join(result, ioctl(file, nbdClearSock, 0))
-		size, sizeErr := readText(part.sys + "/size")
-		if sizeErr != nil || size != "0" {
-			result = errors.Join(result, fmt.Errorf("NBD capacity did not return to zero: %v", sizeErr))
-		}
 	}()
 	wantSectors := strconv.FormatInt(view.Size()/512, 10)
 	for attempt := 0; attempt < 120; attempt++ {
@@ -163,4 +164,26 @@ func withReadOnlyNBD(ctx context.Context, view *io.SectionReader, sector uint64,
 		}
 	}
 	return errors.New("NBD did not publish the exact read-only inner partition")
+}
+
+func waitNBDRelease(sys string, budget time.Duration) error {
+	deadline := time.Now().Add(budget)
+	for {
+		size, err := readText(sys + "/size")
+		if err != nil {
+			return fmt.Errorf("read released NBD size: %w", err)
+		}
+		_, owner := os.Stat(sys + "/pid")
+		if owner != nil && !errors.Is(owner, fs.ErrNotExist) {
+			return fmt.Errorf("read released NBD owner: %w", owner)
+		}
+		if size == "0" && errors.Is(owner, fs.ErrNotExist) {
+			return nil
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return fmt.Errorf("NBD did not become idle after close (sectors=%s, owner present=%t)", size, owner == nil)
+		}
+		time.Sleep(min(remaining, 25*time.Millisecond))
+	}
 }

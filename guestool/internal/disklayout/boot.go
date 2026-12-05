@@ -22,9 +22,9 @@ const BootLoaderPath = `\EFI\debian\shimx64.efi`
 var kernelVersionPattern = regexp.MustCompile(`^[0-9][0-9A-Za-z.+_-]{0,95}$`)
 
 type debianBoot struct {
-	version    string
-	shim, grub []byte
-	kernelSum  [32]byte
+	version                 string
+	shim, grub              []byte
+	kernelSum, initramfsSum [32]byte
 }
 
 func loadDebianBoot(root *os.Root) (debianBoot, error) {
@@ -70,7 +70,34 @@ func loadDebianBoot(root *os.Root) (debianBoot, error) {
 	if version == "" {
 		return debianBoot{}, errors.New("installation source is missing a signed Debian kernel and matching initramfs in /boot")
 	}
-	return debianBoot{version: version, shim: shim, grub: grub, kernelSum: kernelSum}, nil
+	initramfsSum, err := hashInstallFile(root, "boot/initrd.img-"+version)
+	if err != nil {
+		return debianBoot{}, err
+	}
+	return debianBoot{version: version, shim: shim, grub: grub, kernelSum: kernelSum, initramfsSum: initramfsSum}, nil
+}
+
+func hashInstallFile(root *os.Root, name string) ([32]byte, error) {
+	var sum [32]byte
+	before, err := root.Lstat(name)
+	if err != nil || !before.Mode().IsRegular() || before.Size() <= 0 {
+		return sum, fmt.Errorf("expected a nonempty regular file: %s", name)
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return sum, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !os.SameFile(before, info) || before.Size() != info.Size() {
+		return sum, fmt.Errorf("installation file changed during open: %s", name)
+	}
+	hash := sha256.New()
+	count, err := io.CopyN(hash, file, info.Size())
+	if err != nil || count != info.Size() {
+		return sum, fmt.Errorf("verify installation file %s: %w", name, err)
+	}
+	return [32]byte(hash.Sum(nil)), nil
 }
 
 func regularSourceFile(root *os.Root, name string) bool {
@@ -130,7 +157,7 @@ func checkEFISignatureTable(reader io.ReaderAt, size int64) error {
 }
 
 func (boot debianBoot) fingerprint() string {
-	return fmt.Sprintf("%s:%x:%x:%x", boot.version, sha256.Sum256(boot.shim), sha256.Sum256(boot.grub), boot.kernelSum)
+	return fmt.Sprintf("%s:%x:%x:%x:%x", boot.version, sha256.Sum256(boot.shim), sha256.Sum256(boot.grub), boot.kernelSum, boot.initramfsSum)
 }
 
 func verifyBootPackageChecksum(root *os.Root, checksums []byte, name string) error {

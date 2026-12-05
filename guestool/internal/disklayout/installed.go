@@ -169,11 +169,15 @@ func cleanAbsolutePath(target string) bool {
 }
 
 func (device blockDevice) localWritableDisk() bool {
-	if device.Type != "disk" || !deviceNumberPattern.MatchString(device.Number) ||
-		!explicitlyFalse(device.Removable) || !explicitlyFalse(device.Hotplug) || !explicitlyFalse(device.ReadOnly) {
+	return InstallDiskCandidate(device.Type, device.Number, device.Transport, device.Removable, device.Hotplug, device.ReadOnly)
+}
+
+func InstallDiskCandidate(kind, number, transport string, removable, hotplug, readOnly json.RawMessage) bool {
+	if kind != "disk" || !deviceNumberPattern.MatchString(number) ||
+		!explicitlyFalse(removable) || !explicitlyFalse(hotplug) || !explicitlyFalse(readOnly) {
 		return false
 	}
-	switch device.Transport {
+	switch transport {
 	case "nvme", "sata", "ata", "sas":
 		return true
 	default:

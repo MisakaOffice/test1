@@ -7,23 +7,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"regexp"
 	"strings"
 
+	"clouddesktop/guestool/internal/imagerelease"
 	"clouddesktop/guestool/internal/vhdx"
 )
 
 const (
-	Version       = 1
-	Alignment     = 64 << 10
-	MaxRawSize    = 256 << 30
-	MaxMemberSize = 128 << 30
-	maxManifest   = 16 << 10
-	headerSize    = 32
-	rawMagic      = "CLOUDBND"
+	Version          = 2
+	legacyVersion    = 1
+	Alignment        = 64 << 10
+	releaseAlignment = 512 << 10
+	MaxRawSize       = 256 << 30
+	MaxMemberSize    = 128 << 30
+	maxManifest      = 16 << 10
+	headerSize       = 32
+	rawMagic         = "CLOUDBND"
 )
-
-var systemIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
 type Slot string
 
@@ -38,11 +38,12 @@ const (
 )
 
 type Manifest struct {
-	Version     int     `json:"version"`
-	SystemID    string  `json:"systemID"`
-	DefaultSlot Slot    `json:"defaultSlot"`
-	V0          Member  `json:"v0"`
-	V1          *Member `json:"v1"`
+	Version     int                   `json:"version"`
+	SystemID    string                `json:"systemID"`
+	DefaultSlot Slot                  `json:"defaultSlot"`
+	V0          Member                `json:"v0"`
+	V1          *Member               `json:"v1"`
+	Release     *imagerelease.History `json:"release,omitempty"`
 }
 
 type Member struct {
@@ -67,7 +68,7 @@ func (manifest Manifest) members() []Member {
 func aligned(size int64) int64 { return (size + Alignment - 1) &^ (Alignment - 1) }
 
 func validateSystem(systemID string, slot Slot, hasV1 bool) error {
-	if !systemIDPattern.MatchString(systemID) || (slot != SlotV0 && (slot != SlotV1 || !hasV1)) {
+	if !imagerelease.ValidSystemID(systemID) || (slot != SlotV0 && (slot != SlotV1 || !hasV1)) {
 		return fmt.Errorf("%w: invalid systemID or defaultSlot", ErrFormat)
 	}
 	return nil
@@ -84,14 +85,33 @@ func digestBytes(value string) ([]byte, error) {
 	return digest, nil
 }
 
+func manifestLayout(version int) (int, int) {
+	switch version {
+	case legacyVersion:
+		return Alignment, maxManifest
+	case Version:
+		return releaseAlignment, releaseAlignment - headerSize
+	default:
+		return 0, 0
+	}
+}
+
 func validateManifest(manifest Manifest, size int64) error {
-	if manifest.Version != Version || size < Alignment || size > MaxRawSize {
+	firstMember, _ := manifestLayout(manifest.Version)
+	if firstMember == 0 || size < int64(firstMember) || size > MaxRawSize {
 		return fmt.Errorf("%w: RAW version or size is out of range", ErrFormat)
 	}
 	if err := validateSystem(manifest.SystemID, manifest.DefaultSlot, manifest.V1 != nil); err != nil {
 		return err
 	}
-	offset := int64(Alignment)
+	if manifest.Version == Version {
+		if manifest.V1 == nil || manifest.Release == nil || manifest.Release.Match(manifest.SystemID, manifest.V0.SHA256, manifest.V1.SHA256) != nil {
+			return fmt.Errorf("%w: release history must match the system and both image members", ErrFormat)
+		}
+	} else if manifest.Release != nil {
+		return fmt.Errorf("%w: release history requires RAW version %d", ErrFormat, Version)
+	}
+	offset := int64(firstMember)
 	for index, member := range manifest.members() {
 		slot := [2]Slot{SlotV0, SlotV1}[index]
 		if member.Slot != slot || member.Offset != offset || member.Size < 4<<20 || member.Size > MaxMemberSize || member.Size%512 != 0 ||
@@ -128,12 +148,13 @@ func rawHeader(manifest Manifest) ([]byte, int64, error) {
 		return nil, 0, err
 	}
 	data, err := json.Marshal(manifest)
-	if err != nil || len(data) > maxManifest {
+	firstMember, limit := manifestLayout(manifest.Version)
+	if err != nil || len(data) > limit {
 		return nil, 0, fmt.Errorf("%w: invalid RAW manifest length", ErrFormat)
 	}
-	block := make([]byte, Alignment)
+	block := make([]byte, firstMember)
 	copy(block, rawMagic)
-	binary.LittleEndian.PutUint32(block[8:], Version)
+	binary.LittleEndian.PutUint32(block[8:], uint32(manifest.Version))
 	binary.LittleEndian.PutUint32(block[12:], uint32(len(data)))
 	binary.LittleEndian.PutUint64(block[16:], uint64(size))
 	copy(block[headerSize:], data)
@@ -145,21 +166,32 @@ func readManifest(raw io.ReaderAt, size int64) (Manifest, error) {
 	if size < Alignment || size > MaxRawSize {
 		return manifest, fmt.Errorf("%w: RAW size out of bounds", ErrFormat)
 	}
-	block := make([]byte, Alignment)
-	if err := readAt(raw, block, 0); err != nil {
+	var header [headerSize]byte
+	if err := readAt(raw, header[:], 0); err != nil {
 		return manifest, err
 	}
-	if string(block[:8]) != rawMagic {
+	if string(header[:8]) != rawMagic {
 		return manifest, ErrNotBundle
 	}
-	length := int(binary.LittleEndian.Uint32(block[12:]))
-	if binary.LittleEndian.Uint32(block[8:]) != Version || length < 2 || length > maxManifest ||
-		binary.LittleEndian.Uint64(block[16:]) != uint64(size) || !allZero(block[24:headerSize]) || !allZero(block[headerSize+length:]) {
+	version := int(binary.LittleEndian.Uint32(header[8:]))
+	length := int(binary.LittleEndian.Uint32(header[12:]))
+	firstMember, limit := manifestLayout(version)
+	if length < 2 || length > limit || int64(firstMember) > size ||
+		binary.LittleEndian.Uint64(header[16:]) != uint64(size) || !allZero(header[24:]) {
 		return manifest, fmt.Errorf("%w: invalid RAW header", ErrFormat)
 	}
-	data := block[headerSize : headerSize+length]
-	if err := decodeManifest(data, &manifest); err != nil {
+	block := make([]byte, firstMember-headerSize)
+	if err := readAt(raw, block, headerSize); err != nil {
+		return manifest, err
+	}
+	if !allZero(block[length:]) {
+		return manifest, fmt.Errorf("%w: nonzero RAW manifest padding", ErrFormat)
+	}
+	if err := decodeManifest(block[:length], version, &manifest); err != nil {
 		return manifest, fmt.Errorf("%w: manifest: %v", ErrFormat, err)
+	}
+	if manifest.Version != version {
+		return manifest, fmt.Errorf("%w: RAW header and manifest versions differ", ErrFormat)
 	}
 	if err := validateManifest(manifest, size); err != nil {
 		return manifest, err
@@ -179,10 +211,14 @@ func readManifest(raw io.ReaderAt, size int64) (Manifest, error) {
 	return manifest, nil
 }
 
-func decodeManifest(data []byte, manifest *Manifest) error {
+func decodeManifest(data []byte, version int, manifest *Manifest) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	memberKeys := []string{"slot", "offset", "size", "sha256", "virtualSize", "virtualDiskID", "fileWriteGUID", "dataWriteGUID"}
-	if err := jsonObject(decoder, []string{"version", "systemID", "defaultSlot", "v0", "v1"}, func(key string, raw json.RawMessage) error {
+	keys := []string{"version", "systemID", "defaultSlot", "v0", "v1"}
+	if version == Version {
+		keys = append(keys, "release")
+	}
+	if err := jsonObject(decoder, keys, func(key string, raw json.RawMessage) error {
 		switch key {
 		case "v0", "v1":
 			if key == "v1" && bytes.Equal(raw, []byte("null")) {
@@ -193,6 +229,8 @@ func decodeManifest(data []byte, manifest *Manifest) error {
 				keys = append(keys, "parentDataWriteGUID")
 			}
 			return jsonObject(json.NewDecoder(bytes.NewReader(raw)), keys, nil)
+		case "release":
+			return validateReleaseJSON(raw)
 		default:
 			return nil
 		}
@@ -200,6 +238,29 @@ func decodeManifest(data []byte, manifest *Manifest) error {
 		return err
 	}
 	return json.Unmarshal(data, manifest)
+}
+
+func validateReleaseJSON(data json.RawMessage) error {
+	return jsonObject(json.NewDecoder(bytes.NewReader(data)), []string{"records"}, func(_ string, raw json.RawMessage) error {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		if token, err := decoder.Token(); err != nil || token != json.Delim('[') {
+			return fmt.Errorf("expected a release records array")
+		}
+		for count := 0; decoder.More(); count++ {
+			if count == imagerelease.MaxRecords {
+				return fmt.Errorf("too many release records")
+			}
+			var record json.RawMessage
+			if err := decoder.Decode(&record); err != nil {
+				return err
+			}
+			if err := jsonObject(json.NewDecoder(bytes.NewReader(record)), []string{"systemID", "v0Digest", "lineageID", "revision", "parentID", "v1Digest", "id"}, nil); err != nil {
+				return err
+			}
+		}
+		_, err := decoder.Token()
+		return err
+	})
 }
 
 func jsonObject(decoder *json.Decoder, keys []string, visit func(string, json.RawMessage) error) error {

@@ -52,6 +52,25 @@ func TestInstallerSourceRejectsWritableCriticalDirectoriesBeforeConfirmation(t *
 	}
 }
 
+func TestInstallerSourceRejectsNonemptyInstallMountpointBeforeConfirmation(t *testing.T) {
+	requireRootSourceFixture(t)
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	populateSourceTreeFixture(t, root)
+	if err := root.Mkdir("boot/efi", 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile("boot/efi/unexpected", []byte("existing file"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkSourceTree(root); err == nil {
+		t.Fatal("preflight accepted a source that cannot be mounted as the installed layout")
+	}
+}
+
 func requireRootSourceFixture(t *testing.T) {
 	t.Helper()
 	if os.Geteuid() != 0 {

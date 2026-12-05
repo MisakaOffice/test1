@@ -49,6 +49,7 @@ function makeRuntime(systems = [office]) {
 
 function mountBoot(runtime: CloudOSRuntimeApi, attachTo?: HTMLElement) {
   vi.stubGlobal("cloudos", runtime);
+  vi.stubGlobal("cloudosMaintenance", { request: async () => ({ ok: true, data: { environment: "installed", capabilities: [] } }) });
   return mount(CloudOSBootApp, { attachTo });
 }
 
@@ -65,15 +66,112 @@ afterEach(() => {
 });
 
 describe("CloudOS simple desktop boot app", () => {
-  it("shows direct image actions without terminal commands only for a debug runtime", async () => {
+  it("lists the imported instance beside LTSC without sending it to the factory boot path", async () => {
+    const runtime = makeRuntime([office]);
+    const instanceId = "b".repeat(32);
+    vi.stubGlobal("cloudos", runtime);
+    let imported = true;
+    const request = vi.fn(async (op: string) => {
+      if (op === "status") return {ok: true, data: {environment: "installed", capabilities: ["pool-inventory", "systems-list", "pool-add"]}};
+      if (op === "pool-delete") imported = false;
+      return {ok: true, data: {schemaVersion: 1, defaultInstanceId: "", systems: imported
+        ? [{instanceId, name: "考试系统", osType: "windows", version: "V0", bootable: false, canDelete: true, bootReason: "未配置", deleteReason: ""}] : []}};
+    });
+    vi.stubGlobal("cloudosMaintenance", {request});
+    const wrapper = mount(CloudOSBootApp);
+    await flushPromises();
+    const selector = wrapper.get('[aria-label="选择系统"]');
+    expect(selector.text()).toContain(office.name);
+    expect(selector.text()).toContain("考试系统");
+    await selector.setValue(`pool:${instanceId}`);
+    expect(wrapper.get("#desktop-title").text()).toBe("考试系统");
+    expect(wrapper.get('[data-action="start"]').attributes("disabled")).toBeDefined();
+    expect(wrapper.text()).toContain("未配置独立原生引导");
+    expect(runtime.desktopStatus).toHaveBeenCalledTimes(1);
+    expect(runtime.desktopStart).not.toHaveBeenCalled();
+    await selector.setValue(office.id);
+    await flushPromises();
+    expect(runtime.desktopStatus).toHaveBeenLastCalledWith(office.id);
+    await selector.setValue(`pool:${instanceId}`);
+    await wrapper.findAll("button").find(button => button.text() === "管理此系统")!.trigger("click");
+    await flushPromises();
+    expect(wrapper.get<HTMLSelectElement>('[aria-label="选择要管理的系统"]').element.value).toBe(instanceId);
+    const deleteButton = wrapper.get('[data-action="delete-instance"]');
+    expect(deleteButton.attributes("disabled")).toBeDefined();
+    await wrapper.get('input[type="checkbox"]').setValue(true);
+    await deleteButton.trigger("click");
+    await flushPromises();
+    expect(request).toHaveBeenCalledWith("pool-delete", {instanceId});
+    await wrapper.findAll("button").find(button => button.text() === "返回")!.trigger("click");
+    await flushPromises();
+    expect(wrapper.get("#desktop-title").text()).toBe(office.name);
+    expect(wrapper.text()).not.toContain("考试系统");
+  });
+  it("lists the actual startup systems in management and returns to the chosen desktop without booting it", async () => {
+    const runtime = makeRuntime([office, { ...office, id: "lab", name: "实验桌面" }]);
+    vi.stubGlobal("cloudos", runtime);
+    vi.stubGlobal("cloudosMaintenance", {request: async (op: string) => ({ok: true, data: op === "status"
+      ? {environment: "installed", capabilities: ["systems-list"]} : {schemaVersion: 1, defaultInstanceId: "", systems: []}})});
+    const wrapper = mount(CloudOSBootApp);
+    await flushPromises();
+    await wrapper.get(".maintenance-instances-link").trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain(office.name);
+    await wrapper.get('[data-system-id="lab"]').trigger("click");
+    await flushPromises();
+    expect(wrapper.get("#desktop-title").text()).toBe("实验桌面");
+    expect(runtime.desktopStatus).toHaveBeenLastCalledWith("lab");
+    expect(runtime.desktopStart).not.toHaveBeenCalled();
+  });
+  it("shows local confirmation without auth for the default slot switch", async () => {
     const runtime = makeRuntime();
-    runtime.desktopStatus.mockResolvedValue(status(office.id, { canSnapshot: false, imageUpdates: { version: "V0", draft: false, previous: "", debugNoGrant: true } }));
+    runtime.desktopStatus.mockResolvedValue(status(office.id, { canSnapshot: false, imageUpdates: { version: "V0", draft: false, previous: "V1", debugNoGrant: true } }));
     const wrapper = mountBoot(runtime);
     await flushPromises();
     await wrapper.get("[data-action='image-settings']").trigger("click");
-    expect(wrapper.text()).toContain("调试版：映像操作免授权");
+    expect(wrapper.text()).toContain("请在本机确认");
+    expect(wrapper.text()).not.toContain("调试版");
     expect(wrapper.text()).not.toContain("cloudos-image-authorize");
     expect(wrapper.text()).toContain("更新映像");
+    expect(wrapper.get("[data-action='image-rollback']").text()).toBe("切换到 V1");
+  });
+
+  it.each(["update", "resume", "publish", "discard", "rollback"] as const)("uses the scoped authorization policy and failure guidance for %s", async (operation) => {
+    const runtime = makeRuntime();
+    const draft = operation !== "update";
+    const imageUpdates = { version: "V1", previous: "V0", draft, updateWorkflowNoGrant: true } as const;
+    runtime.desktopStatus.mockResolvedValue(status(office.id, { canSnapshot: false, imageUpdates }));
+    runtime.desktopImage.mockResolvedValue({ ok: false, errorCode: "image-operation-unavailable", message: "本机检测到磁盘状态已变化" });
+    const wrapper = mountBoot(runtime);
+    await flushPromises();
+    await wrapper.get("[data-action='image-settings']").trigger("click");
+
+    const images = wrapper.get("#desktop-images");
+    const guidance = images.get("#image-authorization");
+    expect(guidance.text()).toContain("无需一次性授权");
+    expect(guidance.text()).not.toMatch(/root|2 分钟/);
+    const rows = images.findAll(".image-actions li");
+    const rollbackRow = rows.find((row) => row.find("[data-action='image-rollback']").exists());
+    expect(rollbackRow?.text()).toMatch(/root.*2 分钟/s);
+    expect(rows.filter((row) => /root|2 分钟/.test(row.text()))).toHaveLength(1);
+    expect(images.findAll(".image-actions code").map((node) => node.text())).toEqual(["cloudos-image-authorize office rollback"]);
+    await images.get(`[data-action='image-${operation}']`).trigger("click");
+    await flushPromises();
+    expect(runtime.desktopImage.mock.calls).toEqual([[office.id, operation]]);
+    const alert = wrapper.get("[role='alert']").text();
+    expect(alert).toContain("本机检测到磁盘状态已变化 请重新检查映像状态");
+    expect(alert.includes("请确认本地授权仍有效")).toBe(operation === "rollback");
+  });
+
+  it("omits the root-terminal prompt when the only available actions are grant-free", async () => {
+    const runtime = makeRuntime();
+    runtime.desktopStatus.mockResolvedValue(status(office.id, { canSnapshot: false,
+      imageUpdates: { version: "V0", draft: false, previous: "", updateWorkflowNoGrant: true } }));
+    const wrapper = mountBoot(runtime);
+    await flushPromises();
+    await wrapper.get("[data-action='image-settings']").trigger("click");
+    expect(wrapper.text()).toContain("无需一次性授权");
+    expect(wrapper.text()).not.toMatch(/cloudos-image-authorize|root 终端|切换默认启动仍需授权/);
   });
   it("starts the published version in one click even with a draft and an old keep mode", async () => {
     const runtime = makeRuntime();
@@ -134,6 +232,7 @@ describe("CloudOS simple desktop boot app", () => {
     await wrapper.get("[data-action='image-update']").trigger("click");
     await flushPromises();
     expect(wrapper.get("[role='alert']").text()).toMatch(/授权已过期.*重新检查/);
+    expect(wrapper.get("[role='alert']").text()).toContain("请确认本地授权仍有效");
     await wrapper.get("[data-action='retry']").trigger("click");
     await flushPromises();
 

@@ -9,35 +9,64 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 )
 
 var nativeMounts = Mounts{ESP: "/boot/efi", Cloud: "/", Cache: "/mnt/cloudos-wincache"}
 
 type InstallRequest struct {
-	TargetDisk   string
-	SourceRoot   string
-	CloudGiB     uint64
-	Apply        bool
-	Confirmation string
+	TargetDisk     string
+	SourceRoot     string
+	CloudGiB       uint64
+	ReserveTailGiB uint64
+	Apply          bool
+	Confirmation   string
+	EraseExisting  bool
+	RegisterUEFI   bool
+}
+
+type InstallPartition struct {
+	Device      string `json:"device"`
+	PartUUID    string `json:"partuuid"`
+	Filesystem  string `json:"filesystem"`
+	OffsetBytes uint64 `json:"offsetBytes"`
+	SizeBytes   uint64 `json:"sizeBytes"`
 }
 
 type InstallPreview struct {
-	TargetDisk         string `json:"targetDisk"`
-	SourceRoot         string `json:"sourceRoot"`
-	LogicalSectorBytes uint64 `json:"logicalSectorBytes"`
-	KernelVersion      string `json:"kernelVersion"`
-	CloudLoader        string `json:"cloudLoader"`
-	Plan               Plan   `json:"plan"`
-	Confirmation       string `json:"confirmation"`
+	TargetDisk         string             `json:"targetDisk"`
+	SourceRoot         string             `json:"sourceRoot"`
+	LogicalSectorBytes uint64             `json:"logicalSectorBytes"`
+	KernelVersion      string             `json:"kernelVersion"`
+	CloudLoader        string             `json:"cloudLoader"`
+	Plan               Plan               `json:"plan"`
+	Confirmation       string             `json:"confirmation"`
+	EraseExisting      bool               `json:"eraseExisting"`
+	PartitionTable     string             `json:"partitionTable"`
+	ExistingPartitions []InstallPartition `json:"existingPartitions"`
+	UEFIReady          bool               `json:"uefiReady"`
+}
+
+type InstallResult struct {
+	Identity          Identity `json:"identity"`
+	Layout            string   `json:"layout"`
+	CloudLoader       string   `json:"cloudLoader"`
+	BootRegistration  string   `json:"bootRegistration"`
+	CloudBoot         string   `json:"cloudBoot,omitempty"`
+	FirstBootVerified bool     `json:"firstBootVerified"`
 }
 
 type installTarget struct {
 	InstallPreview
-	number, sourceDisks string
-	diskSeq             string
-	sourceMountID       uint64
-	bootFingerprint     string
+	number, sourceDisks  string
+	diskSeq              string
+	sourceMountID        uint64
+	bootFingerprint      string
+	bootID               string
+	partitionFingerprint string
+	firmwareFingerprint  string
+	firmwareSlot         uint16
 }
 
 func runInstall(ctx context.Context, request InstallRequest, uid int, inspect func(context.Context, InstallRequest) (installTarget, error), apply func(context.Context, installTarget) (Identity, error)) (Identity, error) {
@@ -57,7 +86,7 @@ func runInstall(ctx context.Context, request InstallRequest, uid int, inspect fu
 	if err != nil {
 		return Identity{}, err
 	}
-	if request.Confirmation != target.Confirmation {
+	if request.Confirmation != target.Confirmation || request.EraseExisting != target.EraseExisting || request.RegisterUEFI != target.UEFIReady {
 		return Identity{}, errors.New("installation confirmation does not match the current target and source")
 	}
 	return apply(ctx, target)
@@ -72,24 +101,62 @@ func validateInstallPaths(request InstallRequest) error {
 }
 
 func (target *installTarget) setConfirmation() {
-	payload, _ := json.Marshal([]any{target.TargetDisk, target.SourceRoot, target.LogicalSectorBytes, target.Plan, target.number, target.sourceDisks, target.diskSeq, target.sourceMountID, target.bootFingerprint})
+	payload, _ := json.Marshal([]any{target.TargetDisk, target.SourceRoot, target.LogicalSectorBytes, target.Plan, target.number, target.sourceDisks, target.diskSeq, target.sourceMountID, target.bootFingerprint,
+		target.bootID, target.EraseExisting, target.partitionFingerprint, target.ExistingPartitions, target.UEFIReady, target.firmwareFingerprint, target.firmwareSlot})
 	digest := sha256.Sum256(payload)
 	target.Confirmation = fmt.Sprintf("INSTALL-%x", digest[:])
 }
 
 func verifyEmptyCandidate(device blockDevice, mounts []mountEntry, sourceDisks string) error {
-	if !device.localWritableDisk() || sourceDisks == "" || strings.Contains(","+sourceDisks+",", ","+device.Number+",") {
-		return errors.New("target is not a local writable, nonremovable disk distinct from the source disk")
+	if err := verifyInstallCandidate(device, mounts, sourceDisks); err != nil {
+		return err
 	}
 	if device.TableType != "" || device.TableGUID != "" || device.PartGUID != "" || device.Filesystem != "" || len(device.Children) != 0 {
 		return errors.New("target has a partition table, filesystem or stacked devices; existing layouts are never overwritten")
+	}
+	return nil
+}
+
+func verifyInstallCandidate(device blockDevice, mounts []mountEntry, sourceDisks string) error {
+	if !device.localWritableDisk() || sourceDisks == "" || strings.Contains(","+sourceDisks+",", ","+device.Number+",") {
+		return errors.New("target is not a local writable, nonremovable disk distinct from the source disk")
 	}
 	for _, mount := range mounts {
 		if mount.Number == device.Number {
 			return errors.New("target is mounted or in use")
 		}
+		for _, part := range device.Children {
+			if mount.Number == part.Number {
+				return errors.New("a target partition is mounted or in use")
+			}
+		}
 	}
 	return nil
+}
+
+func verifyEraseCandidate(device blockDevice, mounts []mountEntry, sourceDisks string) error {
+	if err := verifyInstallCandidate(device, mounts, sourceDisks); err != nil {
+		return err
+	}
+	if device.TableType != "gpt" || !validGUID(device.TableGUID) || device.PartGUID != "" || device.Filesystem != "" || len(device.Children) == 0 {
+		return errors.New("erasure requires an existing, recognized GPT with direct partitions")
+	}
+	numbers := map[string]bool{device.Number: true}
+	guids := map[string]bool{strings.ToLower(device.TableGUID): true}
+	for _, part := range device.Children {
+		guid := strings.ToLower(part.PartGUID)
+		if part.Type != "part" || !deviceName(part.Name) || !deviceNumberPattern.MatchString(part.Number) || numbers[part.Number] || !validGUID(guid) || guids[guid] ||
+			!explicitlyFalse(part.ReadOnly) || len(part.Children) != 0 || !part.reportsParentGPT(device) ||
+			part.SizeBytes == 0 || part.SizeBytes > device.SizeBytes || part.Start512 == 0 || part.Start512 > (device.SizeBytes-part.SizeBytes)/512 {
+			return errors.New("cannot verify a direct, unstacked target partition")
+		}
+		numbers[part.Number], guids[guid] = true, true
+	}
+	return nil
+}
+
+func deviceName(name string) bool {
+	return name != "" && name != "." && name != ".." && strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == ""
 }
 
 func requireZeroDisk(ctx context.Context, file io.ReaderAt, size int64) error {
@@ -114,9 +181,14 @@ func requireZeroDisk(ctx context.Context, file io.ReaderAt, size int64) error {
 	return ctx.Err()
 }
 
-func writeInstalledConfig(root *os.Root, identity Identity) error {
+var installBootNumber = regexp.MustCompile(`^[0-9A-F]{4}$`)
+
+func writeInstalledConfig(root *os.Root, identity Identity, cloudBoot string) error {
 	if !validRegistration(nativeMounts, identity) {
 		return errors.New("cannot persist an invalid disk registration")
+	}
+	if cloudBoot != "" && !installBootNumber.MatchString(cloudBoot) {
+		return errors.New("invalid CloudOS boot option number")
 	}
 	if _, err := root.Lstat(registrationRelative); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("refusing to replace an existing native VHDX registration")
@@ -147,7 +219,7 @@ func writeInstalledConfig(root *os.Root, identity Identity) error {
 		Identity    Identity `json:"identity"`
 		CloudBoot   string   `json:"cloud_boot"`
 		WindowsBoot string   `json:"windows_boot"`
-	}{Protocol: 1, Identity: identity}
+	}{Protocol: 1, Identity: identity, CloudBoot: cloudBoot}
 	data, err := json.Marshal(config)
 	if err != nil {
 		return err

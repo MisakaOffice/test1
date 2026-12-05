@@ -271,7 +271,6 @@ func writeImage(f *os.File, opts CreateOptions) error {
 
 type imageLayoutFile interface {
 	WriteAt([]byte, int64) (int, error)
-	Truncate(int64) error
 }
 
 func writeImageLayout(f imageLayoutFile, opts CreateOptions) error {
@@ -298,6 +297,12 @@ func writeImageLayout(f imageLayoutFile, opts CreateOptions) error {
 	batLength := alignUp(batEntryCount(opts.VirtualDiskSize, opts.LogicalSectorSize, opts.BlockSize, hasParent)*8, MiB)
 	if batLength > 1<<32-MiB {
 		return errors.New("BAT region would exceed the 4 GiB region length limit")
+	}
+	var zeros [64 << 10]byte
+	for offset := uint64(0); offset < batOffset+batLength; offset += uint64(len(zeros)) {
+		if err := writeImageBytes(f, zeros[:], int64(offset)); err != nil {
+			return fmt.Errorf("allocate contiguous VHDX layout: %w", err)
+		}
 	}
 
 	writeAt := func(b []byte, off int64) error {
@@ -337,9 +342,7 @@ func writeImageLayout(f imageLayoutFile, opts CreateOptions) error {
 		return err
 	}
 
-	// The log and BAT regions are all zeros: an empty log and every block
-	// NOT_PRESENT (reads fall through to the parent, or return zeros).
-	return f.Truncate(int64(batOffset + batLength))
+	return nil
 }
 
 func buildHeader(sequence uint64, fileWriteGUID, dataWriteGUID GUID) []byte {

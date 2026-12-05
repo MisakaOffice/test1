@@ -34,7 +34,7 @@ func TestInstallRequiresRootApplyAndExactConfirmation(t *testing.T) {
 				}
 				return state, nil
 			}, func(_ context.Context, target installTarget) (Identity, error) {
-				if target != state {
+				if target.Confirmation != state.Confirmation {
 					t.Fatal("unexpected target")
 				}
 				written = true
@@ -129,6 +129,110 @@ func TestInstallConfirmationChangesWithDeviceAndSource(t *testing.T) {
 	}
 }
 
+func TestEraseCandidateOnlyAcceptsDirectUnusedPartitionTable(t *testing.T) {
+	const inventory = `{"blockdevices":[{"type":"disk","maj:min":"8:0","rm":false,"hotplug":false,"ro":false,"tran":"sata","pttype":"gpt","ptuuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee0","size":128000000000,"children":[{"type":"part","name":"sda1","maj:min":"8:1","ro":false,"start":2048,"size":1073741824,"pttype":"gpt","ptuuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee0","partuuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee1","fstype":"ntfs"}]}]}`
+	devices, err := installedFixture(inventory, "").blockDevices(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk := devices[0]
+	if err := verifyEraseCandidate(disk, nil, "259:0"); err != nil {
+		t.Fatalf("safe existing table rejected: %v", err)
+	}
+	if err := verifyEmptyCandidate(disk, nil, "259:0"); err == nil {
+		t.Fatal("empty path accepted existing table")
+	}
+	if err := verifyEraseCandidate(disk, []mountEntry{{Number: "8:1"}}, "259:0"); err == nil {
+		t.Fatal("accepted mounted child")
+	}
+	if err := verifyEraseCandidate(disk, nil, "8:0"); err == nil {
+		t.Fatal("accepted source disk")
+	}
+	disk.Children[0].Children = []blockDevice{{Type: "crypt", Number: "253:0"}}
+	if err := verifyEraseCandidate(disk, nil, "259:0"); err == nil {
+		t.Fatal("accepted stacked device")
+	}
+}
+
+func TestInstallConfirmationBindsEraseInventoryAndFirmware(t *testing.T) {
+	baseline := installTarget{InstallPreview: InstallPreview{TargetDisk: "/dev/sda"}}
+	baseline.setConfirmation()
+	for _, change := range []func(*installTarget){
+		func(target *installTarget) { target.EraseExisting = true },
+		func(target *installTarget) { target.partitionFingerprint = "different-gpt" },
+		func(target *installTarget) { target.bootID = "different-kernel-boot" },
+		func(target *installTarget) {
+			target.ExistingPartitions = []InstallPartition{{Device: "/dev/sda1", Filesystem: "ext4"}}
+		},
+		func(target *installTarget) { target.UEFIReady = true },
+		func(target *installTarget) { target.firmwareFingerprint = "changed-boot-order" },
+	} {
+		changed := baseline
+		change(&changed)
+		changed.setConfirmation()
+		if changed.Confirmation == baseline.Confirmation {
+			t.Fatal("confirmation did not bind a destructive option or state change")
+		}
+	}
+}
+
+func TestInstallGPTReadbackRejectsCorruptBackup(t *testing.T) {
+	const sector = 4096
+	plan, err := PreviewWithSectorSize(128_000_000_000, 12, sector)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.OpenFile(filepath.Join(t.TempDir(), "sparse.img"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if err := makeSparse(file); err != nil {
+		t.Fatal(err)
+	}
+	ids := newGPTIDs()
+	if err := writeGPT(file, plan, sector, ids); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyWrittenGPT(file, plan, sector, ids); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inspectEraseGPT(file, plan.TotalBytes, sector); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteAt([]byte{0}, int64(plan.TotalBytes-sector)); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyWrittenGPT(file, plan, sector, ids); err == nil {
+		t.Fatal("accepted incorrect backup readback")
+	}
+	if _, err := inspectEraseGPT(file, plan.TotalBytes, sector); err == nil {
+		t.Fatal("accepted a GPT with an invalid backup for erasure")
+	}
+}
+
+func TestExplicitEraseZerosOnlyConfirmedExtent(t *testing.T) {
+	data := bytes.Repeat([]byte{1}, (5<<20)+1)
+	writer := installMemoryWriter(data)
+	if err := zeroConfirmedDisk(t.Context(), writer, int64(len(data)-1)); err != nil {
+		t.Fatal(err)
+	}
+	if data[len(data)-1] != 1 || !bytes.Equal(data[:len(data)-1], make([]byte, len(data)-1)) {
+		t.Fatal("erase did not stay within the confirmed extent")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := zeroConfirmedDisk(ctx, writer, int64(len(data))); !errors.Is(err, context.Canceled) || data[len(data)-1] != 1 {
+		t.Fatalf("canceled erase performed a write or returned the wrong error: %v", err)
+	}
+}
+
+type installMemoryWriter []byte
+
+func (writer installMemoryWriter) WriteAt(data []byte, offset int64) (int, error) {
+	return copy(writer[offset:], data), nil
+}
+
 func TestInstalledConfigStartsUnregisteredAndHasNoDataDisk(t *testing.T) {
 	dir := t.TempDir()
 	root, err := os.OpenRoot(dir)
@@ -136,7 +240,7 @@ func TestInstalledConfigStartsUnregisteredAndHasNoDataDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	if err := writeInstalledConfig(root, fixtureIdentity); err != nil {
+	if err := writeInstalledConfig(root, fixtureIdentity, ""); err != nil {
 		t.Fatal(err)
 	}
 	config, err := root.ReadFile("etc/tci/native-vhdx.json")
@@ -164,7 +268,7 @@ func TestInstalledConfigStartsUnregisteredAndHasNoDataDisk(t *testing.T) {
 	if files, err := os.ReadDir(filepath.Join(dir, "var/lib/cloudos/userdisk")); err != nil || len(files) != 0 {
 		t.Fatalf("userdisk files = %v, err = %v", files, err)
 	}
-	if err := writeInstalledConfig(root, fixtureIdentity); err == nil {
+	if err := writeInstalledConfig(root, fixtureIdentity, ""); err == nil {
 		t.Fatal("a second install overwrote the registration")
 	}
 }

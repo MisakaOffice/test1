@@ -141,77 +141,111 @@ func (hive bcdHive) subkeys(offset uint32, limit int, seen map[uint32]bool, dept
 }
 
 func (hive bcdHive) child(parent uint32, name string) (uint32, error) {
-	key, err := hive.key(parent)
+	children, err := hive.namedChildren(parent)
 	if err != nil {
 		return 0, err
 	}
+	for _, child := range children {
+		if strings.EqualFold(child.name, name) {
+			return child.offset, nil
+		}
+	}
+	return 0, fs.ErrNotExist
+}
+
+type bcdChild struct {
+	name   string
+	offset uint32
+}
+
+func (hive bcdHive) namedChildren(parent uint32) ([]bcdChild, error) {
+	key, err := hive.key(parent)
+	if err != nil {
+		return nil, err
+	}
 	count := le.Uint32(key[20:])
 	if count == 0 {
-		return 0, fs.ErrNotExist
+		return nil, nil
 	}
 	if count > 4096 {
-		return 0, errors.New("too many BCD subkeys")
+		return nil, errors.New("too many BCD subkeys")
 	}
 	children, err := hive.subkeys(le.Uint32(key[28:]), int(count), map[uint32]bool{}, 0)
 	if err != nil || len(children) != int(count) {
-		return 0, fmt.Errorf("BCD subkey count disagrees with index: %v", err)
+		return nil, fmt.Errorf("BCD subkey count disagrees with index: %v", err)
 	}
-	var result *uint32
+	result := make([]bcdChild, 0, len(children))
+	seen := make(map[string]bool, len(children))
 	for _, offset := range children {
 		child, err := hive.key(offset)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		length := int(le.Uint16(child[72:]))
 		if length == 0 || 76+length > len(child) || le.Uint32(child[16:]) != parent {
-			return 0, errors.New("invalid BCD child key name or parent")
+			return nil, errors.New("invalid BCD child key name or parent")
 		}
 		actual, err := registryName(child[76:76+length], le.Uint16(child[2:])&0x20 != 0)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
-		if strings.EqualFold(actual, name) {
-			if result != nil {
-				return 0, errors.New("duplicate BCD child key")
-			}
-			result = new(offset)
+		folded := strings.ToLower(actual)
+		if seen[folded] {
+			return nil, errors.New("duplicate BCD child key")
 		}
+		seen[folded] = true
+		result = append(result, bcdChild{actual, offset})
 	}
-	if result == nil {
-		return 0, fs.ErrNotExist
-	}
-	return *result, nil
+	return result, nil
 }
 
 func (hive bcdHive) readElement(object, field string) (bcdValue, error) {
+	offset, err := hive.elementValueCell(object, field)
+	if err != nil {
+		return bcdValue{}, err
+	}
+	return hive.readValueCell(offset)
+}
+
+func (hive bcdHive) elementValueCell(object, field string) (uint32, error) {
 	var err error
 	key := hive.root
 	for _, name := range []string{"Objects", object, "Elements", field} {
 		key, err = hive.child(key, name)
 		if err != nil {
-			return bcdValue{}, err
+			return 0, err
 		}
 	}
+	return hive.singleValueCell(key, "Element")
+}
+
+func (hive bcdHive) singleValueCell(key uint32, expected string) (uint32, error) {
 	cell, err := hive.key(key)
 	if err != nil {
-		return bcdValue{}, err
+		return 0, err
 	}
 	list := hive.cells[le.Uint32(cell[40:])]
 	if le.Uint32(cell[36:]) != 1 || len(list) < 4 {
-		return bcdValue{}, errors.New("invalid BCD Element value list")
+		return 0, errors.New("invalid BCD value list")
 	}
-	value := hive.cells[le.Uint32(list)]
+	offset := le.Uint32(list)
+	value := hive.cells[offset]
 	if len(value) < 20 || string(value[:2]) != "vk" {
-		return bcdValue{}, errors.New("invalid BCD Element value cell")
+		return 0, errors.New("invalid BCD value cell")
 	}
 	length := int(le.Uint16(value[2:]))
 	if length == 0 || 20+length > len(value) {
-		return bcdValue{}, errors.New("invalid BCD Element value name")
+		return 0, errors.New("invalid BCD value name")
 	}
 	name, err := registryName(value[20:20+length], le.Uint16(value[16:])&1 != 0)
-	if err != nil || !strings.EqualFold(name, "Element") {
-		return bcdValue{}, errors.New("unexpected BCD Element value name")
+	if err != nil || !strings.EqualFold(name, expected) {
+		return 0, errors.New("unexpected BCD value name")
 	}
+	return offset, nil
+}
+
+func (hive bcdHive) readValueCell(offset uint32) (bcdValue, error) {
+	value := hive.cells[offset]
 	size := le.Uint32(value[4:])
 	kind := le.Uint32(value[12:])
 	if size&0x80000000 != 0 {
@@ -229,6 +263,10 @@ func (hive bcdHive) readElement(object, field string) (bcdValue, error) {
 }
 
 func checkBCD(registered profile, read func(string, string) (bcdValue, error)) error {
+	return checkBCDWithDevice(registered, read, activeBCDDevice)
+}
+
+func checkBCDWithDevice(registered profile, read func(string, string) (bcdValue, error), deviceMatches func([]byte, profile, uint32) bool) error {
 	text := func(object, field string, multi bool) (string, error) {
 		kind := uint32(1)
 		if multi {
@@ -278,8 +316,8 @@ func checkBCD(registered profile, read func(string, string) (bcdValue, error)) e
 		locate uint32
 	}{{"11000001", 0x12000002}, {"21000001", 0x22000002}} {
 		value, err := read(loader, field.id)
-		if err != nil || value.kind != 3 || !activeBCDDevice(value.data, registered, field.locate) {
-			return fmt.Errorf("BCD %s is not bound to enrolled P4 \\CloudOS\\Boot\\active.vhdx: %v", field.id, err)
+		if err != nil || value.kind != 3 || !deviceMatches(value.data, registered, field.locate) {
+			return fmt.Errorf("BCD %s is not bound to the expected active VHDX on enrolled P4: %v", field.id, err)
 		}
 	}
 	return nil
@@ -291,14 +329,23 @@ func qualifiedBCD(data []byte, disk, partition vhdx.GUID) bool {
 }
 
 func activeBCDDevice(data []byte, registered profile, locate uint32) bool {
-	if len(data) < 178 || len(data)%2 != 0 || le.Uint32(data[24:]) != uint32(len(data)-16) || !allBytes(data[:16], 0) {
+	embedded, ok := bcdDeviceRoot(data, registered, locate)
+	if !ok {
 		return false
+	}
+	path, extra, valid := takeEFIText(data[embedded+88:])
+	return valid && len(extra) == 0 && strings.EqualFold(path, `\CloudOS\Boot\active.vhdx`)
+}
+
+func bcdDeviceRoot(data []byte, registered profile, locate uint32) (int, bool) {
+	if len(data) < 178 || len(data)%2 != 0 || le.Uint32(data[24:]) != uint32(len(data)-16) || !allBytes(data[:16], 0) {
+		return 0, false
 	}
 	var embedded int
 	switch le.Uint32(data[16:]) {
 	case 6:
 		if le.Uint32(data[48:]) != 6 || int(le.Uint32(data[80:])) != len(data)-72 || allBytes(data[32:48], 0) || allBytes(data[56:72], 0) {
-			return false
+			return 0, false
 		}
 		embedded = 88
 	case 8:
@@ -307,17 +354,16 @@ func activeBCDDevice(data []byte, registered profile, locate uint32) bool {
 		const vhdStart = locateStart + 40
 		if le.Uint32(data[36:]) != locate || le.Uint32(data[40:]) != locateOffset || le.Uint32(data[locateStart+8:]) != uint32(len(data)-locateStart) ||
 			le.Uint32(data[locateStart+16:]) != 6 || le.Uint32(data[vhdStart+8:]) != uint32(len(data)-vhdStart) {
-			return false
+			return 0, false
 		}
 		embedded = vhdStart + 16
 	default:
-		return false
+		return 0, false
 	}
 	root := data[embedded:]
 	if len(root) < 90 || le.Uint32(root) != 5 || le.Uint32(root[4:]) != 1 || int(le.Uint32(root[8:])) != len(root)-4 || le.Uint32(root[12:]) != 5 ||
 		!qualifiedBCD(root[:88], registered.disk, registered.cache) {
-		return false
+		return 0, false
 	}
-	path, extra, valid := takeEFIText(root[88:])
-	return valid && len(extra) == 0 && strings.EqualFold(path, `\CloudOS\Boot\active.vhdx`)
+	return embedded, true
 }

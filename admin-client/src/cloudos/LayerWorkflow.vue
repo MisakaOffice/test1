@@ -22,12 +22,11 @@ const plan = ref<CloudOSLayerBootPlan>();
 const busy = ref(false);
 const feedback = ref<{ type: "error" | "info" | "success"; message: string }>();
 const writeAction = ref<"publish" | "reset">();
-const password = ref("");
 const newVersion = ref("");
 
 const roleLabels: Record<CloudOSLayerRole, string> = { guest: "访客", user: "用户", admin: "管理员" };
 const writeTitle = computed(() => writeAction.value === "publish" ? "发布新版本" : "重置角色差分层");
-const canSubmit = computed(() => !busy.value && !!writeAction.value && !!layer.value?.version && !!password.value.trim() &&
+const canSubmit = computed(() => !busy.value && !!writeAction.value && !!layer.value?.version &&
   (writeAction.value === "reset" || (role.value === "admin" && isCloudOSLayerIdentifier(newVersion.value))));
 
 function selection(): CloudOSLayerRequest {
@@ -81,7 +80,6 @@ function previewBoot(): void {
 
 function closeWrite(): void {
   writeAction.value = undefined;
-  password.value = "";
   newVersion.value = "";
 }
 
@@ -95,14 +93,12 @@ function submitWrite(): void {
   const sourceVersion = layer.value?.version;
   if (!canSubmit.value || !sourceVersion) return;
   const action = writeAction.value;
-  const credential = password.value;
   const request = { ...selection(), version: sourceVersion };
-  password.value = "";
   plan.value = undefined;
 
   void run(() => action === "publish"
-    ? props.runtime.layerPublish({ ...request, role: "admin", newVersion: newVersion.value }, credential)
-    : props.runtime.layerReset(request, credential), async (result) => {
+    ? props.runtime.layerPublish({ ...request, role: "admin", newVersion: newVersion.value })
+    : props.runtime.layerReset(request), async (result) => {
     if (action === "publish") {
       version.value = result.version;
       currentVersion.value = "";
@@ -162,13 +158,12 @@ onMounted(refreshLayers);
       </Space>
       <template v-if="writeAction">
         <Alert type="warning" show-icon :message="`${writeTitle}：${layer?.version} · ${roleLabels[role]}`" :description="writeAction === 'publish'
-          ? '将管理员差分层发布为新的镜像版本。需要分层管理员凭据，并在系统对话框确认。'
-          : '所选角色差分层的修改将被丢弃。需要分层管理员凭据，并在系统对话框确认。'" />
+          ? '将管理员差分层发布为新的镜像版本。请在本机系统对话框确认。'
+          : '所选角色差分层的修改将被丢弃。请在本机系统对话框确认。'" />
         <Input v-if="writeAction === 'publish'" v-model:value="newVersion" aria-label="新版本标识" placeholder="新版本标识，例如 v2.1" :maxlength="128" :disabled="busy" />
-        <Input v-model:value="password" type="password" aria-label="分层管理员密码" placeholder="分层管理员密码" autocomplete="off" :maxlength="1024" :disabled="busy" />
         <Space>
-          <Button :disabled="busy" @click="closeWrite">取消授权</Button>
-          <Button type="primary" :danger="writeAction === 'reset'" data-action="submit-layer-write" :disabled="!canSubmit" @click="submitWrite">授权并确认{{ writeTitle }}</Button>
+          <Button :disabled="busy" @click="closeWrite">取消</Button>
+          <Button type="primary" :danger="writeAction === 'reset'" data-action="submit-layer-write" :disabled="!canSubmit" @click="submitWrite">确认{{ writeTitle }}</Button>
         </Space>
       </template>
       <div v-if="busy" role="status">正在处理分层请求…</div>

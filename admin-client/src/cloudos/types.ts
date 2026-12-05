@@ -1,6 +1,7 @@
 import type { CloudOSNativeRuntimeApi } from "./native-types";
 import type { CloudOSDesktopRuntimeApi } from "./simple-types";
 import type { CloudOSPortableRuntimeApi } from "./portable-types";
+import type { CloudOSLanRuntimeApi } from "./lan-types";
 
 export type CloudOSSystemType = "windows" | "linux" | "other";
 export type CloudOSSnapshotStatus = "draft" | "verifying" | "published" | "failed" | "archived";
@@ -144,7 +145,7 @@ export interface CloudOSLayerBootPlan {
 export type CloudOSLayerResult = ({ ok: true } & CloudOSLayerInfo) | CloudOSOperationFailure;
 export type CloudOSLayerBootPlanResult = ({ ok: true } & CloudOSLayerBootPlan) | CloudOSOperationFailure;
 
-export interface CloudOSRuntimeApi extends CloudOSNativeRuntimeApi, CloudOSDesktopRuntimeApi, CloudOSPortableRuntimeApi {
+export interface CloudOSRuntimeApi extends CloudOSNativeRuntimeApi, CloudOSDesktopRuntimeApi, CloudOSPortableRuntimeApi, CloudOSLanRuntimeApi {
   uiMode?: "boot-selector" | "admin";
   discover: () => Promise<CloudOSDiscoveryResult>;
   materialize: (request: CloudOSMaterializeRequest) => Promise<CloudOSOperationResult>;
@@ -155,8 +156,8 @@ export interface CloudOSRuntimeApi extends CloudOSNativeRuntimeApi, CloudOSDeskt
   importMediaImage: (deviceId: string, relativePath: string) => Promise<CloudOSOperationResult>;
   layerList: (request: CloudOSLayerRequest) => Promise<CloudOSLayerResult>;
   layerPrepare: (request: CloudOSLayerRequest) => Promise<CloudOSLayerResult>;
-  layerPublish: (request: CloudOSLayerPublishRequest, password: string) => Promise<CloudOSLayerResult>;
-  layerReset: (request: CloudOSLayerRequest, password: string) => Promise<CloudOSLayerResult>;
+  layerPublish: (request: CloudOSLayerPublishRequest) => Promise<CloudOSLayerResult>;
+  layerReset: (request: CloudOSLayerRequest) => Promise<CloudOSLayerResult>;
   layerBootPlan: (request: CloudOSLayerRequest) => Promise<CloudOSLayerBootPlanResult>;
   collectDiagnostics: () => Promise<CloudOSOperationResult>;
   reboot: () => Promise<CloudOSOperationResult>;

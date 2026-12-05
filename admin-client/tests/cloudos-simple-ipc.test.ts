@@ -156,6 +156,25 @@ describe("CloudOS desktop IPC", () => {
   const modern = { ...status, mode: "restore", baseline: "factory-baseline", canSnapshot: false,
     factoryBaseline: { id: "factory-baseline", name: "V1" }, imageUpdates: { version: "V1", draft: true, previous: "V0" } };
 
+  it("accepts only literal true for the optional update workflow capability and keeps native confirmation", async () => {
+    connectWindow();
+    const capable = { ...modern, imageUpdates: { ...modern.imageUpdates, updateWorkflowNoGrant: true } };
+    for (const runtimeStatus of [modern, capable, { ...capable, imageUpdates: { ...capable.imageUpdates, debugNoGrant: true } }]) {
+      execRuntimeFile.mockResolvedValueOnce(stdout("desktop-status", runtimeStatus));
+      await expect(bridge.desktopStatus(systemId)).resolves.toEqual({ ok: true, ...runtimeStatus });
+    }
+    for (const updateWorkflowNoGrant of [false, null, 1, "true", [], {}]) {
+      execRuntimeFile.mockResolvedValueOnce(stdout("desktop-status", { ...modern, imageUpdates: { ...modern.imageUpdates, updateWorkflowNoGrant } }));
+      await expect(bridge.desktopStatus(systemId)).resolves.toMatchObject(invalidResponse);
+    }
+    const published = { ...capable, imageUpdates: { ...capable.imageUpdates, draft: false } };
+    execRuntimeFile.mockResolvedValueOnce(stdout("desktop-status", capable)).mockResolvedValueOnce(stdout("desktop-image", published));
+    vi.mocked(dialog.showMessageBox).mockResolvedValueOnce(approved);
+    await expect(bridge.desktopImage(systemId, "publish")).resolves.toEqual({ ok: true, ...published });
+    expect(dialog.showMessageBox).toHaveBeenCalledTimes(1);
+    expect(executedArgs().at(-1)).toEqual(["desktop-image", "--system-id", systemId, "--operation", "publish"]);
+  });
+
   it.each(["publish", "discard", "rollback"] as const)("requires native confirmation before %s", async (operation) => {
     connectWindow();
     const version = operation === "rollback" ? "V0" : "V1";

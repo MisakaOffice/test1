@@ -1,4 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
+import { CLOUDOS_LAN_IPC_CHANNELS } from "../cloudos-ipc";
+import type { CloudOSLanRuntimeApi } from "../../src/cloudos/lan-types";
 import {
   CLOUDOS_DESKTOP_IPC_CHANNELS, CLOUDOS_DESKTOP_RESTORE_PROGRESS_CHANNEL, CLOUDOS_DESKTOP_SNAPSHOT_PROGRESS_CHANNEL, CLOUDOS_IPC_CHANNELS, CLOUDOS_PORTABLE_IPC_CHANNELS,
   type DesktopProgressCommand
@@ -22,6 +24,15 @@ import type {
 
 type ImportMediaChannel = typeof CLOUDOS_IPC_CHANNELS["listImportMedia" | "browseImportMedia" | "importMediaImage"];
 
+const invokeLan: CloudOSLanRuntimeApi["desktopLan"] = async (verb, request) => {
+  if (!Object.hasOwn(CLOUDOS_LAN_IPC_CHANNELS, verb)) return { ok: false, errorCode: "invalid-request", message: "不支持此局域网同传操作。" };
+  try {
+    return await ipcRenderer.invoke(CLOUDOS_LAN_IPC_CHANNELS[verb], request);
+  } catch {
+    return { ok: false, errorCode: "ipc-error", message: "局域网同传连接不可用，未能确认操作结果。" };
+  }
+};
+
 async function invokeImportMedia<Result>(channel: ImportMediaChannel, ...args: string[]): Promise<Result | CloudOSOperationFailure> {
   try {
     return await ipcRenderer.invoke(channel, ...args);
@@ -32,9 +43,9 @@ async function invokeImportMedia<Result>(channel: ImportMediaChannel, ...args: s
 
 type LayerChannel = typeof CLOUDOS_IPC_CHANNELS["layerList" | "layerPrepare" | "layerPublish" | "layerReset" | "layerBootPlan"];
 
-async function invokeLayer<Result>(channel: LayerChannel, request: CloudOSLayerRequest, ...credentials: string[]): Promise<Result | CloudOSOperationFailure> {
+async function invokeLayer<Result>(channel: LayerChannel, request: CloudOSLayerRequest): Promise<Result | CloudOSOperationFailure> {
   try {
-    return await ipcRenderer.invoke(channel, request, ...credentials);
+    return await ipcRenderer.invoke(channel, request);
   } catch {
     return { ok: false, errorCode: "ipc-error", message: "分层运行时连接不可用。" };
   }
@@ -119,8 +130,8 @@ const cloudOS: CloudOSRuntimeApi = {
     invokeImportMedia<CloudOSOperationResult>(CLOUDOS_IPC_CHANNELS.importMediaImage, deviceId, relativePath),
   layerList: (request) => invokeLayer<CloudOSLayerResult>(CLOUDOS_IPC_CHANNELS.layerList, request),
   layerPrepare: (request) => invokeLayer<CloudOSLayerResult>(CLOUDOS_IPC_CHANNELS.layerPrepare, request),
-  layerPublish: (request, password) => invokeLayer<CloudOSLayerResult>(CLOUDOS_IPC_CHANNELS.layerPublish, request, password),
-  layerReset: (request, password) => invokeLayer<CloudOSLayerResult>(CLOUDOS_IPC_CHANNELS.layerReset, request, password),
+  layerPublish: (request) => invokeLayer<CloudOSLayerResult>(CLOUDOS_IPC_CHANNELS.layerPublish, request),
+  layerReset: (request) => invokeLayer<CloudOSLayerResult>(CLOUDOS_IPC_CHANNELS.layerReset, request),
   layerBootPlan: (request) => invokeLayer<CloudOSLayerBootPlanResult>(CLOUDOS_IPC_CHANNELS.layerBootPlan, request),
   nativeStatus: (request) => invokeNative<CloudOSNativeStatusResult>(CLOUDOS_IPC_CHANNELS.nativeStatus, request),
   nativeLayout: (diskGb = 128) => invokeNative<CloudOSNativeLayoutResult>(CLOUDOS_IPC_CHANNELS.nativeLayout, diskGb),
@@ -136,6 +147,7 @@ const cloudOS: CloudOSRuntimeApi = {
   desktopRollback: (systemId, snapshotId, onProgress) => invokeDesktopWithProgress("desktop-rollback", [systemId, snapshotId], isRollbackProgress, onProgress),
   desktopStart: (systemId, onProgress) => invokeDesktopWithProgress("desktop-start", [systemId], isCloudOSDesktopRestoreProgress, onProgress),
   desktopImage: (systemId, operation) => invokeDesktop("desktop-image", systemId, operation),
+  desktopLan: invokeLan,
   desktopPortableDevices: (systemId) => invokePortable("desktop-portable-devices", systemId),
   desktopPortableList: (systemId, deviceId) => invokePortable("desktop-portable-list", systemId, deviceId),
   desktopPortablePreview: (systemId, deviceId, file) => invokePortable("desktop-portable-preview", systemId, deviceId, file),
@@ -153,3 +165,6 @@ contextBridge.exposeInMainWorld("tciDesktop", {
 });
 
 contextBridge.exposeInMainWorld("cloudos", cloudOS);
+contextBridge.exposeInMainWorld("cloudosMaintenance", {
+  request: (operation: string, args: unknown = {}) => ipcRenderer.invoke("cloudos:maintenance", operation, args)
+});

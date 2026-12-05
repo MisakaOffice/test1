@@ -56,10 +56,13 @@ type FactoryBaseline struct {
 }
 
 type ImageUpdates struct {
-	DebugNoGrant bool   `json:"debugNoGrant,omitempty"`
-	Version      string `json:"version"`
-	Draft        bool   `json:"draft"`
-	Previous     string `json:"previous"`
+	UpdateWorkflowNoGrant bool   `json:"updateWorkflowNoGrant,omitempty"`
+	DebugNoGrant          bool   `json:"debugNoGrant,omitempty"`
+	Version               string `json:"version"`
+	Draft                 bool   `json:"draft"`
+	Previous              string `json:"previous"`
+	PublishedRevision     uint64 `json:"publishedRevision,omitempty"`
+	PublishedReleaseID    string `json:"publishedReleaseId,omitempty"`
 }
 
 type Reply struct {

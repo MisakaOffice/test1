@@ -168,8 +168,8 @@ describe("CloudOS runtime adapter", () => {
 
     await expect(runtime.layerList(request)).resolves.toMatchObject(unsupported);
     await expect(runtime.layerPrepare(request)).resolves.toMatchObject(unsupported);
-    await expect(runtime.layerPublish({ ...request, newVersion: "v2" }, "secret")).resolves.toMatchObject(unsupported);
-    await expect(runtime.layerReset(request, "secret")).resolves.toMatchObject(unsupported);
+    await expect(runtime.layerPublish({ ...request, newVersion: "v2" })).resolves.toMatchObject(unsupported);
+    await expect(runtime.layerReset(request)).resolves.toMatchObject(unsupported);
     await expect(runtime.layerBootPlan(request)).resolves.toMatchObject(unsupported);
   });
 

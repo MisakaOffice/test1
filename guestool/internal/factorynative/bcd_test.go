@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"os"
 	"testing"
+
+	"clouddesktop/guestool/internal/vhdx"
 )
 
 func TestBCDRejectsWrongDefaultDeviceAndOverride(t *testing.T) {
@@ -42,6 +44,31 @@ func TestBCDRejectsWrongDefaultDeviceAndOverride(t *testing.T) {
 	if err := checkBCD(registered, read); err != nil {
 		t.Fatal(err)
 	}
+	t.Run("rebind a trusted offline template to the target", func(t *testing.T) {
+		target := registered
+		target.disk, _ = vhdx.NewGUID()
+		target.esp, _ = vhdx.NewGUID()
+		target.cache, _ = vhdx.NewGUID()
+		clone := make(map[string]bcdValue)
+		for name, value := range values {
+			clone[name] = bcdValue{value.kind, append([]byte(nil), value.data...)}
+		}
+		readClone := func(object, field string) (bcdValue, error) {
+			if value, ok := clone[object+field]; ok {
+				return value, nil
+			}
+			return bcdValue{}, fs.ErrNotExist
+		}
+		if err := rebindBCD(registered, target, readClone); err != nil {
+			t.Fatal(err)
+		}
+		if checkBCD(target, readClone) != nil || checkBCD(registered, readClone) == nil {
+			t.Fatal("offline BCD is not bound exclusively to target GPT")
+		}
+		if err := rebindBCD(registered, target, readClone); err == nil {
+			t.Fatal("accepted a template that did not match its declared identities")
+		}
+	})
 	managerPath := managerID + "12000002"
 	for _, test := range []struct {
 		name, suffix string

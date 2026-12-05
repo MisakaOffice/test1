@@ -205,12 +205,12 @@ onMounted(refreshStatus);
           <Button type="primary" data-action="native-start" :disabled="busy || !status?.ready || bootPending" @click="changeSystem('nativeStart')">启动系统（C:）</Button>
           <Button danger data-action="native-reset" :disabled="busy || !status || !selectedVersion || bootPending" @click="changeSystem('nativeReset')">还原系统（仅 C:）</Button>
         </Space>
-        <div class="native-muted">首次准备、还原与导出需在已有的受信任维护会话中执行。普通「管理员登录」弹窗或选择「管理员」角色不授予本机身份或维护权限。</div>
+        <div class="native-muted">准备、还原与导出需要在本机确认，仍须通过终端登记和运行时核验。角色仅决定所选工作层。</div>
         <details class="native-muted">
           <summary>还原策略（说明）</summary>
           <ul>
             <li><strong>保留系统改动（默认）</strong>：同一版本和角色启动时沿用现有 C: 工作层。</li>
-            <li><strong>按需手动还原</strong>：管理员确认后重置当前活动的 C:，不改变仓库默认版本或个人盘。</li>
+            <li><strong>按需手动还原</strong>：在本机确认后重置当前活动的 C:，不改变仓库默认版本或个人盘。</li>
             <li><strong>访客启动前自动还原</strong>：仅由终端配置，本页不显示开关状态，也不修改配置。启用后只重置访客 C:。</li>
           </ul>
         </details>

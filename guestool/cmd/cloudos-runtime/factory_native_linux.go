@@ -14,7 +14,6 @@ import (
 	"unicode"
 
 	"clouddesktop/guestool/internal/desktop"
-	"clouddesktop/guestool/internal/imagegrant"
 	cloudosruntime "clouddesktop/guestool/internal/runtime"
 )
 
@@ -129,8 +128,6 @@ func factoryNativeDesktopInstalled(ctx context.Context, system string, req deskt
 	}()
 	controller := desktop.FactoryController{
 		Directory: dir, SystemID: system, Binding: profile.binding(), StateError: stateErr, Versioned: versioned,
-		ConsumeImageGrant: imagegrant.Consume,
-		DebugImageActions: debugImageActions,
 		Reboot: func(ctx context.Context) error {
 			if err := checkRegistration(); err != nil {
 				return err

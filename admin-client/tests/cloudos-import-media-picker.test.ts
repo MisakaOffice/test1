@@ -93,15 +93,8 @@ describe("CloudOS removable media import", () => {
     wrapper = mount(CloudOSBootView, { props: { runtime }, attachTo: document.body });
     await flushPromises();
     await clickAction("import-system");
-    expect(document.body.textContent).toContain("管理员登录");
+    expect(document.body.querySelector('input[type="password"]')).toBeNull();
     expect(runtime.listImportMedia).not.toHaveBeenCalled();
-    const password = document.body.querySelector<HTMLInputElement>('input[type="password"]')!;
-    password.value = "admin";
-    password.dispatchEvent(new Event("input", { bubbles: true }));
-    const login = Array.from(document.body.querySelectorAll("button"))
-      .find((button) => button.textContent?.replace(/\s/g, "") === "登录")!;
-    login.click();
-    await flushPromises();
     expect(document.body.textContent).toContain("本地文件");
     expect(actionButton("open-import-media").textContent).toContain("U 盘 / 移动硬盘");
     await clickAction("open-import-media");

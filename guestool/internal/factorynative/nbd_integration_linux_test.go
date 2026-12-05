@@ -89,6 +89,34 @@ func TestWithReadOnlyNBDKernel(t *testing.T) {
 	}
 }
 
+func TestNBDReleaseRequiresBothZeroSizeAndAbsentOwner(t *testing.T) {
+	sys := t.TempDir()
+	size := filepath.Join(sys, "size")
+	pid := filepath.Join(sys, "pid")
+	if err := os.WriteFile(size, []byte("128\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pid, []byte("99\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, stage := range []string{"nonzero", "still-owned", "released"} {
+		if stage == "still-owned" {
+			if err := os.WriteFile(size, []byte("0\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if stage == "released" {
+			if err := os.Remove(pid); err != nil {
+				t.Fatal(err)
+			}
+		}
+		err := waitNBDRelease(sys, 5*time.Millisecond)
+		if (err == nil) != (stage == "released") {
+			t.Fatalf("%s: %v", stage, err)
+		}
+	}
+}
+
 func requireIdleKernelNBDFixture(part blockPartition) error {
 	slots, err := filepath.Glob("/sys/block/nbd*")
 	if err != nil || len(slots) != 1 || slots[0] != part.sys {

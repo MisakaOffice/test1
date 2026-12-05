@@ -134,6 +134,7 @@ func (engine *Engine) Abort(transaction Transaction, verifyRestored func(Catalog
 		return errors.Join(ErrPending, err)
 	}
 	catalog.Pending = nil
+	catalog.PendingRelease = nil
 	catalog.Revision++
 	if catalog.Format == format && transaction.Plan.Version > catalog.LastGeneration {
 		catalog.LastGeneration = transaction.Plan.Version

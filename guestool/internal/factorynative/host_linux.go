@@ -27,6 +27,9 @@ func Run(ctx context.Context, mode string) (Result, error) {
 	}
 	host := linuxHost{registered: registered}
 	workflow := func() (Result, error) {
+		if err := requireNoBlankIntent(); err != nil {
+			return Result{}, err
+		}
 		if mode != "status" {
 			state, err := host.identify(ctx)
 			if err != nil {

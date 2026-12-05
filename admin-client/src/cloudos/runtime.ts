@@ -1,5 +1,6 @@
 import type { CloudOSDesktopRuntimeApi } from "./simple-types";
 import type { CloudOSPortableRuntimeApi } from "./portable-types";
+import type { CloudOSLanRuntimeApi } from "./lan-types";
 import type {
   CloudOSDiscovery,
   CloudOSMaterializeRequest,
@@ -51,13 +52,14 @@ function unsupportedOperation(): CloudOSOperationFailure {
   };
 }
 
-const unsupportedDesktop: CloudOSDesktopRuntimeApi & CloudOSPortableRuntimeApi = {
+const unsupportedDesktop: CloudOSDesktopRuntimeApi & CloudOSPortableRuntimeApi & CloudOSLanRuntimeApi = {
   desktopStatus: async () => unsupportedOperation(),
   desktopMode: async () => unsupportedOperation(),
   desktopCreate: async () => unsupportedOperation(),
   desktopRollback: async () => unsupportedOperation(),
   desktopStart: async () => unsupportedOperation(),
   desktopImage: async () => unsupportedOperation(),
+  desktopLan: async () => unsupportedOperation(),
   desktopPortableDevices: async () => unsupportedOperation(),
   desktopPortableList: async () => unsupportedOperation(),
   desktopPortablePreview: async () => unsupportedOperation(),

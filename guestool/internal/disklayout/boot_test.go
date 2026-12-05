@@ -29,6 +29,29 @@ func TestDebianBootArtifactsFailClosed(t *testing.T) {
 	}
 }
 
+func TestInstallBootFingerprintIncludesInitramfs(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	writeBootFixture(t, root, false)
+	before, err := loadDebianBoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := root.WriteFile("boot/initrd.img-"+before.version, []byte("different initramfs"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	after, err := loadDebianBoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.fingerprint() == after.fingerprint() {
+		t.Fatal("initramfs changes did not invalidate the install confirmation")
+	}
+}
+
 func TestStageDebianBootFilesAndExactP3Config(t *testing.T) {
 	esp, err := os.OpenRoot(t.TempDir())
 	if err != nil {

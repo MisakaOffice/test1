@@ -130,22 +130,29 @@ func TestValidateInstalledHandlesDebianInheritedParentTable(t *testing.T) {
 }
 
 func TestNewGPTGUIDInventoryCountsDiskAndPartitionIdentities(t *testing.T) {
+	const unrelatedDiskGUID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee5"
+	const unrelatedPartGUID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee6"
+	blocks := strings.Replace(blocksWithInheritedGPT(), `"maj:min":"8:1","partuuid":`,
+		`"maj:min":"8:1","pttype":"gpt","ptuuid":"`+unrelatedDiskGUID+`","partuuid":`, 1)
 	for _, test := range []struct {
-		name, old, replacement string
-		valid                  bool
+		name, old, replacement, wantError string
 	}{
-		{"inherited-ids-are-not-independent", "", "", true},
-		{"other-disk-with-same-ptuuid", `eeeeeeeeeee5`, `eeeeeeeeeee0`, false},
-		{"other-partition-with-same-partuuid", `eeeeeeeeeee6`, `eeeeeeeeeee4`, false},
+		{"inherited-ids-are-not-independent", "", "", ""},
+		{"other-disk-with-same-ptuuid", unrelatedDiskGUID, fixtureIdentity.DiskGUID, "ambiguous GPT GUID " + fixtureIdentity.DiskGUID + " appears 2 times"},
+		{"other-partition-with-same-partuuid", unrelatedPartGUID, fixtureIdentity.CachePARTUUID, "ambiguous GPT GUID " + fixtureIdentity.CachePARTUUID + " appears 2 times"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			blocks := strings.Replace(blocksWithInheritedGPT(), test.old, test.replacement, 1)
-			devices, err := installedFixture(blocks, "").blockDevices(t.Context())
+			inventory := strings.ReplaceAll(blocks, test.old, test.replacement)
+			devices, err := installedFixture(inventory, "").blockDevices(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := verifyUniqueDevices(devices, devices[0]); (err == nil) != test.valid {
-				t.Fatalf("unexpected GUID validation result: %v", err)
+			gotError := ""
+			if err := verifyUniqueDevices(devices, devices[0]); err != nil {
+				gotError = err.Error()
+			}
+			if gotError != test.wantError {
+				t.Fatalf("unexpected GUID validation result: got %q, want %q", gotError, test.wantError)
 			}
 		})
 	}

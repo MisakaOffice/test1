@@ -1,6 +1,4 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
-import { Buffer } from "node:buffer";
-import { createHash, timingSafeEqual } from "node:crypto";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CLOUDOS_IPC_CHANNELS } from "../cloudos-ipc";
@@ -89,35 +87,31 @@ function hasTrustedDesktopRenderer(event: Electron.IpcMainInvokeEvent): boolean 
     event.senderFrame?.detached === false && hasTrustedRenderer(event);
 }
 
-function checkLayerAdmin(password: unknown): CloudOSOperationFailure | undefined {
-  const configured = process.env.CLOUDOS_LAYER_ADMIN_PASSWORD_SHA256;
-  if (!configured || !/^[a-f0-9]{64}$/i.test(configured)) {
-    return { ok: false, errorCode: "layer-admin-unconfigured", message: "未配置分层管理员凭据，不能发布或重置。" };
-  }
-  if (typeof password !== "string" || password.length > 1024 || !password.trim() ||
-    !timingSafeEqual(createHash("sha256").update(password).digest(), Buffer.from(configured, "hex"))) {
-    return { ok: false, errorCode: "layer-admin-required", message: "分层管理员凭据不正确。" };
-  }
+function untrustedLayerRenderer(): CloudOSOperationFailure {
+  return { ok: false, errorCode: "untrusted-renderer", message: "此 CloudOS 操作只允许从本机选单发起。" };
 }
 
-function layerAuthorization(event: Electron.IpcMainInvokeEvent, password: unknown) {
-  return {
-    check: () => checkLayerAdmin(password),
-    confirm: async (request: CloudOSLayerRequest & { version: string }, newVersion: string | undefined): Promise<CloudOSOperationFailure | undefined> => {
-      const title = newVersion ? "发布新版本" : "重置角色差分层";
-      const effect = newVersion ? `将管理员差分层发布为新版本：${newVersion}` : "所选角色的差分磁盘修改将被丢弃。";
-      const options: Electron.MessageBoxOptions = {
-        type: "warning",
-        title,
-        message: `确认${title}？`,
-        detail: `系统：${request.systemId}\n版本：${request.version}\n角色：${request.role}\n${effect}\n不会覆盖物理磁盘或重启。`,
-        buttons: ["取消", title],
-        defaultId: 0,
-        cancelId: 0
-      };
+function layerConfirmation(event: Electron.IpcMainInvokeEvent, sameDocument: () => boolean) {
+  return async (request: CloudOSLayerRequest & { version: string }, newVersion: string | undefined): Promise<CloudOSOperationFailure | undefined> => {
+    if (!sameDocument()) return untrustedLayerRenderer();
+    const title = newVersion ? "发布新版本" : "重置角色差分层";
+    const effect = newVersion ? `将管理员差分层发布为新版本：${newVersion}` : "所选角色的差分磁盘修改将被丢弃。";
+    const options: Electron.MessageBoxOptions = {
+      type: "warning",
+      title,
+      message: `确认${title}？`,
+      detail: `系统：${request.systemId}\n版本：${request.version}\n角色：${request.role}\n${effect}\n不会覆盖物理磁盘或重启。`,
+      buttons: ["取消", title],
+      defaultId: 0,
+      cancelId: 0
+    };
+    try {
       const parent = BrowserWindow.fromWebContents(event.sender);
       const { response } = parent ? await dialog.showMessageBox(parent, options) : await dialog.showMessageBox(options);
+      if (!sameDocument()) return untrustedLayerRenderer();
       if (response !== 1) return { ok: false, errorCode: "cancelled", message: `已取消${title}。` };
+    } catch {
+      return { ok: false, errorCode: "confirmation-unavailable", message: "无法显示系统确认对话框，未执行操作。" };
     }
   };
 }
@@ -147,12 +141,20 @@ export function registerCloudOSIpcHandlers(): void {
     args.length === 2 ? withoutPendingBoot(() => cloudOSRuntime.importMediaImage(args[0], args[1])) : invalidImportMediaRequest());
   ipcMain.handle(CLOUDOS_IPC_CHANNELS.layerList, (_event, ...args: unknown[]) =>
     args.length === 1 ? runCloudOSLayerCommand("layer-list", args[0]) : invalidLayerRequest());
-  ipcMain.handle(CLOUDOS_IPC_CHANNELS.layerPrepare, (_event, ...args: unknown[]) =>
-    args.length === 1 ? withoutPendingBoot(() => runCloudOSLayerCommand("layer-prepare", args[0])) : invalidLayerRequest());
-  ipcMain.handle(CLOUDOS_IPC_CHANNELS.layerPublish, (event, ...args: unknown[]) =>
-    args.length === 2 ? withoutPendingBoot(() => runCloudOSLayerCommand("layer-publish", args[0], layerAuthorization(event, args[1]))) : invalidLayerRequest());
-  ipcMain.handle(CLOUDOS_IPC_CHANNELS.layerReset, (event, ...args: unknown[]) =>
-    args.length === 2 ? withoutPendingBoot(() => runCloudOSLayerCommand("layer-reset", args[0], layerAuthorization(event, args[1]))) : invalidLayerRequest());
+  for (const [channel, command] of [[CLOUDOS_IPC_CHANNELS.layerPrepare, "layer-prepare"],
+    [CLOUDOS_IPC_CHANNELS.layerPublish, "layer-publish"], [CLOUDOS_IPC_CHANNELS.layerReset, "layer-reset"]] as const) {
+    ipcMain.handle(channel, (event, ...args: unknown[]) => {
+      const frame = event.senderFrame;
+      const document = bootRenderers.get(event.sender);
+      const generation = document?.generation;
+      const sameDocument = () => event.senderFrame === frame && !document?.navigating && document?.generation === generation && hasTrustedRenderer(event);
+      if (!sameDocument()) return untrustedLayerRenderer();
+      const legacyArgs = command !== "layer-prepare" && args.length === 2 && typeof args[1] === "string" && args[1].length <= 1024;
+      if (args.length !== 1 && !legacyArgs) return invalidLayerRequest();
+      return withoutPendingBoot(async () => sameDocument()
+        ? runCloudOSLayerCommand(command, args[0], layerConfirmation(event, sameDocument)) : untrustedLayerRenderer());
+    });
+  }
   ipcMain.handle(CLOUDOS_IPC_CHANNELS.layerBootPlan, (_event, ...args: unknown[]) =>
     args.length === 1 ? runCloudOSLayerCommand("layer-boot-plan", args[0]) : invalidLayerRequest());
   ipcMain.handle(CLOUDOS_IPC_CHANNELS.collectDiagnostics, () => cloudOSRuntime.collectDiagnostics());

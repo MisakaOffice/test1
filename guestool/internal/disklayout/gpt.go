@@ -47,6 +47,21 @@ func putGPTGUID(output []byte, guid string) {
 }
 
 func writeGPT(output io.WriterAt, plan Plan, sector uint64, ids gptIDs) error {
+	for _, piece := range gptPieces(plan, sector, ids) {
+		if _, err := output.WriteAt(piece.data, piece.offset); err != nil {
+			return fmt.Errorf("write %s: %w", piece.label, err)
+		}
+	}
+	return nil
+}
+
+type gptPiece struct {
+	label  string
+	offset int64
+	data   []byte
+}
+
+func gptPieces(plan Plan, sector uint64, ids gptIDs) []gptPiece {
 	last := plan.TotalBytes/sector - 1
 	backupTable := last - gptEntryBytes/sector
 	entries := make([]byte, gptEntryBytes)
@@ -64,22 +79,13 @@ func writeGPT(output io.WriterAt, plan Plan, sector uint64, ids gptIDs) error {
 		}
 	}
 	checksum := crc32.ChecksumIEEE(entries)
-	for _, piece := range []struct {
-		label string
-		lba   uint64
-		data  []byte
-	}{
-		{"backup GPT table", backupTable, entries},
-		{"backup GPT header", last, gptHeader(sector, last, 1, backupTable, backupTable-1, ids.DiskGUID, checksum)},
-		{"primary GPT table", 2, entries},
-		{"primary GPT header", 1, gptHeader(sector, 1, last, 2, backupTable-1, ids.DiskGUID, checksum)},
+	return []gptPiece{
+		{"backup GPT table", int64(backupTable * sector), entries},
+		{"backup GPT header", int64(last * sector), gptHeader(sector, last, 1, backupTable, backupTable-1, ids.DiskGUID, checksum)},
+		{"primary GPT table", int64(2 * sector), entries},
+		{"primary GPT header", int64(sector), gptHeader(sector, 1, last, 2, backupTable-1, ids.DiskGUID, checksum)},
 		{"protective MBR", 0, protectiveMBR(sector, last)},
-	} {
-		if _, err := output.WriteAt(piece.data, int64(piece.lba*sector)); err != nil {
-			return fmt.Errorf("write %s: %w", piece.label, err)
-		}
 	}
-	return nil
 }
 
 func gptHeader(sector, current, other, table, lastUsable uint64, diskGUID string, entriesCRC uint32) []byte {

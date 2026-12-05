@@ -61,6 +61,9 @@ func RunVersion(ctx context.Context, verb string) (VersionResult, error) {
 }
 
 func (host linuxHost) runVersion(ctx context.Context, verb string) (_ VersionResult, resultErr error) {
+	if err := requireNoBlankIntent(); err != nil {
+		return VersionResult{}, err
+	}
 	state, err := host.identify(ctx)
 	if err != nil {
 		return VersionResult{}, err
@@ -91,7 +94,7 @@ func (host linuxHost) runVersion(ctx context.Context, verb string) (_ VersionRes
 		if err != nil {
 			return nil, err
 		}
-		return baseline.Open(root, baseline.Binding{Installation: seal.Machine + ":" + seal.Disk, SealGeneration: generation}, key)
+		return baseline.Open(root, baseline.Binding{Installation: seal.Machine + ":" + seal.Disk, SealGeneration: generation}, key, host.registered.systemID)
 	}
 	store := versionStorage{host, state, seal}
 	result := VersionResult{SchemaVersion: VersionReceiptSchema, SystemID: host.registered.systemID, Action: verb, Verification: "authenticated-catalog"}
@@ -193,6 +196,9 @@ func (host linuxHost) runVersion(ctx context.Context, verb string) (_ VersionRes
 	result.Version = string(catalog.LatestSlot())
 	result.Draft = catalog.Draft != nil
 	result.PublishedGeneration = uint64(catalog.Published)
+	if head, ok := catalog.ReleaseHistory().Latest(); ok {
+		result.PublishedRevision, result.PublishedReleaseID = head.Revision, head.ID
+	}
 	if catalog.IsLegacy() {
 		result.Version = fmt.Sprintf("V%d", catalog.Latest)
 		result.PublishedGeneration = uint64(len(catalog.Versions) - 1)

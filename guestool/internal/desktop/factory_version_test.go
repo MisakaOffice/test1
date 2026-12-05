@@ -11,6 +11,32 @@ import (
 	"clouddesktop/guestool/internal/factorynative"
 )
 
+func TestReleaseReceiptIsBoundToPublishedSlot(t *testing.T) {
+	withRelease := func(generation int, fields string) []byte {
+		version, previous := "V0", ""
+		if generation != 0 {
+			previous = "V1"
+		}
+		return fmt.Appendf(nil, `{"schemaVersion":4,"systemId":"lab","action":"baseline-status","version":%q,"draft":false,"previous":%q,"publishedGeneration":%d,"verification":"authenticated-catalog"%s}`, version, previous, generation, fields)
+	}
+	id := strings.Repeat("a", 64)
+	metadata := fmt.Sprintf(`,"publishedRevision":3,"publishedReleaseId":%q`, id)
+	result, err := decodeVersionReceipt(withRelease(19, metadata), "lab", "baseline-status")
+	if err != nil || result.PublishedRevision != 3 || result.PublishedReleaseID != id || result.Version != "V0" {
+		t.Fatalf("published release was lost after switching to V0: %+v, %v", result, err)
+	}
+	for _, invalid := range [][]byte{
+		withRelease(0, metadata),
+		withRelease(19, `,"publishedRevision":3`),
+		withRelease(19, strings.Replace(metadata, id, strings.ToUpper(id), 1)),
+		withRelease(19, strings.Replace(metadata, `:3`, `:0`, 1)),
+	} {
+		if _, err := decodeVersionReceipt(invalid, "lab", "baseline-status"); err == nil {
+			t.Fatalf("accepted invalid release receipt: %s", invalid)
+		}
+	}
+}
+
 func versionFixture(verb, version, previous string, draft bool, generation ...uint64) []byte {
 	verification, boot := "sealed-metadata", ""
 	var published uint64
@@ -70,10 +96,6 @@ func TestVersionedFactoryOperations(t *testing.T) {
 					}
 					return versionFixture(command, test.after, test.previous, test.afterDraft), nil
 				},
-				ConsumeImageGrant: func(system, operation string) error {
-					calls = append(calls, "grant:"+system+":"+operation)
-					return nil
-				},
 				PersistVersionHandoff: func(command string, entry []byte) error {
 					calls = append(calls, "persist:"+command)
 					if !strings.Contains(string(entry), `"bootNext":"00AF"`) {
@@ -89,7 +111,7 @@ func TestVersionedFactoryOperations(t *testing.T) {
 				want = append(want, "baseline-status")
 			} else if test.operation != "status" {
 				request = Request{Action: "desktop-image", Operation: test.operation}
-				want = append(want, "baseline-status", "grant:lab:"+test.operation)
+				want = append(want, "baseline-status")
 			}
 			want = append(want, verb)
 			if test.boots {
@@ -99,6 +121,7 @@ func TestVersionedFactoryOperations(t *testing.T) {
 			if err != nil || !slices.Equal(calls, want) || !reply.Ready || reply.Mode != "restore" || reply.Baseline != FactoryBaselineID ||
 				reply.CanSnapshot || reply.Snapshots == nil || len(reply.Snapshots) != 0 || reply.FactoryBaseline == nil ||
 				reply.FactoryBaseline.ID != FactoryBaselineID || reply.FactoryBaseline.Name != test.after || reply.ImageUpdates == nil ||
+				!reply.ImageUpdates.UpdateWorkflowNoGrant || !reply.ImageUpdates.DebugNoGrant ||
 				reply.ImageUpdates.Version != test.after || reply.ImageUpdates.Previous != test.previous || reply.ImageUpdates.Draft != test.afterDraft {
 				t.Fatalf("reply=%+v, err=%v, calls=%v; want %v", reply, err, calls, want)
 			}
@@ -106,9 +129,8 @@ func TestVersionedFactoryOperations(t *testing.T) {
 	}
 }
 
-func TestDebugImagesWithoutGrantStillValidateStateAndReceipt(t *testing.T) {
-	ctl := FactoryController{SystemID: "lab", Binding: "profile", Versioned: true, DebugImageActions: true,
-		ConsumeImageGrant: func(string, string) error { t.Fatal("debug asked for grant"); return nil },
+func TestImageActionsStillValidateStateAndReceipt(t *testing.T) {
+	ctl := FactoryController{SystemID: "lab", Binding: "profile", Versioned: true,
 		RunVersionHelper: func(_ context.Context, verb string) ([]byte, error) {
 			return versionFixture(verb, "V0", "", false), nil
 		},
@@ -119,7 +141,7 @@ func TestDebugImagesWithoutGrantStillValidateStateAndReceipt(t *testing.T) {
 	if err != nil || status.ImageUpdates == nil || !status.ImageUpdates.DebugNoGrant {
 		t.Fatal(status, err)
 	}
-	for _, action := range []string{"resume", "update"} {
+	for _, action := range []string{"resume", "update", "rollback"} {
 		if _, err := ctl.Do(t.Context(), Request{Action: "desktop-image", Operation: action}); err == nil {
 			t.Fatalf("accepted invalid state or receipt: %s", action)
 		}
@@ -132,8 +154,7 @@ func TestDebugImagesWithoutGrantStillValidateStateAndReceipt(t *testing.T) {
 	}
 }
 
-func TestVersionedFactoryBlocksLegacyAndUnauthorizedRequests(t *testing.T) {
-	grantErr := errors.New("no grant")
+func TestVersionedFactoryBlocksLegacyAndInvalidStateRequests(t *testing.T) {
 	controller := FactoryController{
 		SystemID: "lab", Binding: "profile", Versioned: true,
 		RunHelper: func(context.Context, string) error { t.Fatal("legacy helper called"); return nil },
@@ -141,9 +162,8 @@ func TestVersionedFactoryBlocksLegacyAndUnauthorizedRequests(t *testing.T) {
 			if verb != "baseline-status" {
 				t.Fatalf("unexpected mutation %q", verb)
 			}
-			return versionFixture(verb, "V0", "", false), nil
+			return versionFixture(verb, "V1", "V0", false), nil
 		},
-		ConsumeImageGrant:     func(string, string) error { return grantErr },
 		PersistVersionHandoff: func(string, []byte) error { t.Fatal("unexpected persistence"); return nil },
 		Reboot:                func(context.Context) error { t.Fatal("unexpected reboot"); return nil },
 	}
@@ -155,10 +175,6 @@ func TestVersionedFactoryBlocksLegacyAndUnauthorizedRequests(t *testing.T) {
 			t.Fatalf("accepted legacy request %+v", request)
 		}
 	}
-	if _, err := controller.Do(t.Context(), Request{Action: "desktop-image", Operation: "update"}); !errors.Is(err, grantErr) {
-		t.Fatalf("missing grant was not enforced: %v", err)
-	}
-	controller.ConsumeImageGrant = func(string, string) error { t.Fatal("invalid state spent grant"); return nil }
 	if _, err := controller.Do(t.Context(), Request{Action: "desktop-image", Operation: "resume"}); err == nil {
 		t.Fatal("resumed missing draft")
 	}
@@ -223,7 +239,6 @@ func TestVersionedFactoryNeverFallsBackIfHelperCannotSpeakV3(t *testing.T) {
 			calls = append(calls, verb)
 			return nil, legacy
 		},
-		ConsumeImageGrant:     func(string, string) error { t.Fatal("consumed grant for legacy helper"); return nil },
 		PersistVersionHandoff: func(string, []byte) error { t.Fatal("persisted failed handoff"); return nil },
 		Reboot:                func(context.Context) error { t.Fatal("rebooted after failed handoff"); return nil },
 	}

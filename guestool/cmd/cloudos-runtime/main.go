@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"clouddesktop/guestool/internal/lancontrol"
 	cloudosruntime "clouddesktop/guestool/internal/runtime"
 	"clouddesktop/guestool/internal/vhdx"
 )
@@ -31,6 +32,13 @@ type responseEnvelope struct {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "internal-lan-worker" {
+		if err := lanWorker(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "internal-portable-worker" {
 		os.Exit(portableWorker(os.Args[2]))
 	}
@@ -49,6 +57,18 @@ func runWithDesktop(args []string, stdout, stderr io.Writer, installed desktopOp
 	var result any
 	var err error
 	switch command {
+	case "maintenance":
+		if len(args) != 2 { return emitError(stdout, command, "需要一个维护操作名", 2) }
+		result, err = maintenanceRequest(args[1], os.Stdin)
+	case "desktop-lan":
+		if len(args) != 2 {
+			return emitError(stdout, command, "同传命令需要一个操作名", 2)
+		}
+		var req lancontrol.Request
+		req, err = lancontrol.Parse(args[1], os.Stdin)
+		if err == nil {
+			result, err = runLAN(req)
+		}
 	case "desktop-portable-devices", "desktop-portable-list", "desktop-portable-export", "desktop-portable-preview", "desktop-portable-import", "desktop-portable-status", "desktop-portable-cancel":
 		var req portableRequest
 		req, err = parsePortableRequest(command, args[1:])
@@ -108,6 +128,7 @@ func runWithDesktop(args []string, stdout, stderr io.Writer, installed desktopOp
 		result, err = runGUI()
 	case "help", "-h", "--help":
 		return emitSuccess(stdout, command, map[string]any{"commands": []string{
+			"desktop-lan",
 			"desktop-portable-devices", "desktop-portable-list", "desktop-portable-export", "desktop-portable-preview", "desktop-portable-import", "desktop-portable-status", "desktop-portable-cancel",
 			"desktop-status", "desktop-mode", "desktop-create", "desktop-rollback", "desktop-start", "desktop-image",
 			"native-layout", "native-status", "native-prepare", "native-start", "native-reset", "native-data-create", "native-snapshot", "native-publish",

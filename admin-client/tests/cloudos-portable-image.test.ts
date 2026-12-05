@@ -58,6 +58,14 @@ enableAutoUnmount(afterEach);
 afterEach(() => vi.useRealTimers());
 
 describe("CloudOS portable system images", () => {
+  it.each(["import", "export"] as const)("does not waive portable %s authorization for the update workflow", async (actionName) => {
+    const runtime = fakeRuntime(false, false);
+    runtime.desktopStatus.mockResolvedValue({ ...status, snapshots: [],
+      imageUpdates: { version: "V1", previous: "V0", draft: false, updateWorkflowNoGrant: true } });
+    const { panel } = await openTransfer(actionName, runtime);
+    expect(panel.text()).toContain(`cloudos-image-authorize ${system.id} ${actionName}`);
+  });
+
   it("exports published slots and the ordinary default, excluding drafts, and waits for real completion", async () => {
     vi.useFakeTimers();
     const runtime = fakeRuntime(true);
@@ -66,6 +74,7 @@ describe("CloudOS portable system images", () => {
     expect(panel.text()).toMatch(/V0.*V1.*默认启动.*V1/s);
     expect(panel.text()).toMatch(/有未发布.*不.*导出/);
     expect(panel.text()).not.toContain("cloudos-image-authorize");
+    expect(panel.text()).toContain("本机确认");
     expect(panel.get<HTMLButtonElement>(action("confirm-portable-transfer")).element.disabled).toBe(true);
     await panel.get("#portable-device").setValue(drive.id);
     expect(panel.text()).toMatch(/移动硬盘.*ntfs.*64 GiB/i);

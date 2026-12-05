@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"testing"
 )
 
@@ -53,24 +54,8 @@ func TestNativeUninstalledStatusIsNotBootable(t *testing.T) {
 	}
 }
 
-func TestNativeMaintenancePolicyDoesNotTrustTheSelectedRole(t *testing.T) {
-	for _, role := range []string{"guest", "user", "admin"} {
-		for _, command := range []string{"native-prepare", "native-reset", "native-snapshot", "native-publish"} {
-			if !requiresNativeMaintenance(command, role) {
-				t.Errorf("%s must require local maintenance authorization even for %s", command, role)
-			}
-		}
-		if got := requiresNativeMaintenance("native-start", role); got != (role == "admin") {
-			t.Errorf("maintenance required for %s start = %v", role, got)
-		}
-		if requiresNativeMaintenance("native-status", role) {
-			t.Errorf("read-only %s status should not require maintenance", role)
-		}
-	}
-	if requiresNativeMaintenance("native-data-create", "") || requiresNativeMaintenance("native-layout", "") {
-		t.Fatal("layout previews and identity-bound personal disk creation are not maintenance operations")
-	}
-	if !requiresNativeMaintenance("unrecognized-write", "guest") {
-		t.Fatal("unknown native operation should fail closed")
+func TestNativeCLIRejectsUnrecognizedAction(t *testing.T) {
+	if _, err := handleNative(t.Context(), "unrecognized-write", []string{"--system-id", "lab"}); !errors.Is(err, errNativeArguments) {
+		t.Fatalf("unknown native operation did not fail at argument validation: %v", err)
 	}
 }

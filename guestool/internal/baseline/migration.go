@@ -1,6 +1,10 @@
 package baseline
 
-import "errors"
+import (
+	"errors"
+
+	"clouddesktop/guestool/internal/imagerelease"
+)
 
 type MigrationRequest struct {
 	Source  VersionID
@@ -17,6 +21,7 @@ type ImportRequest struct {
 	ImageDigest [32]byte
 	Default     Slot
 	AllowDropV1 bool
+	Release     *imagerelease.History
 }
 
 func (catalog Catalog) migrationPlan(request MigrationRequest) (Plan, error) {
@@ -68,6 +73,22 @@ func (catalog Catalog) importPlan(request ImportRequest) (Plan, error) {
 		return Plan{}, errors.New("too many retained baseline files; verify and reclaim detached files before importing")
 	}
 	plan := Plan{Action: Import, BaseDigest: request.BaseDigest, ImageDigest: request.ImageDigest, Default: request.Default, AllowDropV1: request.AllowDropV1}
+	if request.Release != nil {
+		head, ok := request.Release.Latest()
+		if !ok || request.ImageDigest == [32]byte{} {
+			return Plan{}, errors.New("imported release history requires V1")
+		}
+		if err := matchRelease(*request.Release, head.SystemID, request.BaseDigest, request.ImageDigest); err != nil {
+			return Plan{}, err
+		}
+		if catalog.Release != nil {
+			local, _ := catalog.Release.Latest()
+			if local.SystemID != head.SystemID {
+				return Plan{}, errors.New("imported release belongs to a different system")
+			}
+		}
+		plan.ReleaseID = head.ID
+	}
 	if request.ImageDigest != [32]byte{} {
 		var err error
 		plan.Version, err = catalog.nextGeneration()
@@ -115,7 +136,7 @@ func (engine *Engine) PlanMigration(request MigrationRequest) (Plan, error) {
 }
 
 func (engine *Engine) PlanImport(request ImportRequest) (Plan, error) {
-	return engine.preview(func(catalog Catalog) (Plan, error) { return catalog.importPlan(request) })
+	return engine.preview(func(catalog Catalog) (Plan, error) { return engine.importPlan(catalog, request) })
 }
 
 func (engine *Engine) PlanMigrationRollback() (Plan, error) {
@@ -127,7 +148,16 @@ func (engine *Engine) PrepareMigration(request MigrationRequest) (Transaction, e
 }
 
 func (engine *Engine) PrepareImport(request ImportRequest) (Transaction, error) {
-	return engine.prepare(func(catalog Catalog) (Plan, error) { return catalog.importPlan(request) })
+	return engine.prepareRelease(func(catalog Catalog) (Plan, error) { return engine.importPlan(catalog, request) }, request.Release)
+}
+
+func (engine *Engine) importPlan(catalog Catalog, request ImportRequest) (Plan, error) {
+	if request.Release != nil && engine.systemID != "" {
+		if head, ok := request.Release.Latest(); !ok || head.SystemID != engine.systemID {
+			return Plan{}, errors.New("imported release belongs to a different system")
+		}
+	}
+	return catalog.importPlan(request)
 }
 
 func (engine *Engine) PrepareMigrationRollback() (Transaction, error) {
@@ -217,6 +247,7 @@ func (catalog *Catalog) finishImport(transaction Transaction, evidence Evidence)
 		return errors.New("import did not preserve the existing active layer")
 	}
 	catalog.withdrawVersion()
+	catalog.Release = catalog.PendingRelease
 	if plan.Version != 0 {
 		catalog.installVersion(plan.Version, evidence)
 		if plan.Default == V0 {

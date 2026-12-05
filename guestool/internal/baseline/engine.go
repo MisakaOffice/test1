@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+
+	"clouddesktop/guestool/internal/imagerelease"
 )
 
 type catalogStore interface {
@@ -18,9 +20,10 @@ type catalogStore interface {
 }
 
 type Engine struct {
-	store   catalogStore
-	binding Binding
-	key     [32]byte
+	store    catalogStore
+	binding  Binding
+	key      [32]byte
+	systemID string
 }
 
 type envelope struct {
@@ -58,6 +61,9 @@ func (engine *Engine) Load() (Catalog, error) {
 	}
 	if err := record.Catalog.validate(); err != nil {
 		return Catalog{}, err
+	}
+	if engine.systemID != "" && !record.Catalog.matchesSystem(engine.systemID) {
+		return Catalog{}, ErrInvalid
 	}
 	return record.Catalog, nil
 }
@@ -102,7 +108,7 @@ func (engine *Engine) Initialize(base, blank Artifact, legacyActiveFileID string
 }
 
 func (engine *Engine) Plan(action Action) (Plan, error) {
-	return engine.preview(func(catalog Catalog) (Plan, error) { return catalog.plan(action) })
+	return engine.preview(func(catalog Catalog) (Plan, error) { return engine.actionPlan(catalog, action) })
 }
 
 func (engine *Engine) preview(plan func(Catalog) (Plan, error)) (Plan, error) {
@@ -117,10 +123,14 @@ func (engine *Engine) preview(plan func(Catalog) (Plan, error)) (Plan, error) {
 }
 
 func (engine *Engine) Prepare(action Action) (Transaction, error) {
-	return engine.prepare(func(catalog Catalog) (Plan, error) { return catalog.plan(action) })
+	return engine.prepare(func(catalog Catalog) (Plan, error) { return engine.actionPlan(catalog, action) })
 }
 
 func (engine *Engine) prepare(makePlan func(Catalog) (Plan, error)) (Transaction, error) {
+	return engine.prepareRelease(makePlan, nil)
+}
+
+func (engine *Engine) prepareRelease(makePlan func(Catalog) (Plan, error), release *imagerelease.History) (Transaction, error) {
 	catalog, err := engine.Load()
 	if err != nil {
 		return Transaction{}, err
@@ -138,6 +148,7 @@ func (engine *Engine) prepare(makePlan func(Catalog) (Plan, error)) (Transaction
 	}
 	transaction := Transaction{ID: id, Revision: catalog.Revision, Plan: plan}
 	catalog.Pending = &transaction
+	catalog.PendingRelease = cloneRelease(release)
 	if err := engine.save(catalog); err != nil {
 		return Transaction{}, err
 	}
@@ -165,11 +176,15 @@ func (engine *Engine) Commit(transaction Transaction, evidence Evidence) error {
 			return errors.Join(ErrPending, ErrMigrationRequired)
 		}
 		finishErr = catalog.finish(transaction, evidence)
+		if finishErr == nil && transaction.Plan.Action == Publish {
+			finishErr = catalog.appendRelease(transaction, engine.systemID, evidence.Image.ContentDigest)
+		}
 	}
 	if finishErr != nil {
 		return errors.Join(ErrPending, finishErr)
 	}
 	catalog.Pending = nil
+	catalog.PendingRelease = nil
 	catalog.Revision++
 	if err := catalog.validate(); err != nil {
 		return errors.Join(ErrPending, errors.New("P4 evidence would introduce an invalid catalog"), err)

@@ -4,6 +4,7 @@ $live = Get-Content -Raw -LiteralPath (Join-Path $builder 'build-live-iso.sh')
 $stage = Get-Content -Raw -LiteralPath (Join-Path $builder 'build-cloudos-staging.ps1')
 $hook = Get-Content -Raw -LiteralPath (Join-Path $builder 'config/hooks/live/0100-install-tci-files.hook.chroot')
 $enable = Get-Content -Raw -LiteralPath (Join-Path $builder 'config/hooks/live/0100-enable-tci-services.hook.chroot')
+if (!$hook.Contains('/usr/local/libexec/cloudos-install check-source --source-root /')) {throw 'Live builds must verify the installation source with the installer itself.'}
 foreach ($asset in 'CloudOSLayer.efi','cloudos-driverprep','cloudos-runtime.service','boot-manifest.example.json') {
   foreach ($text in $live,$stage,$hook,$enable) {if ($text.Contains($asset)) {throw "Retired or experimental component in standard build: $asset"}}
 }
@@ -13,9 +14,10 @@ if (!$live.Contains('INCLUDES_DIR="$BUILD_DIR/config/includes.chroot"') -or !$li
 foreach ($asset in 'etc/sudoers.d/tci-cloudos-runtime','etc/live/tools/cloudos-reboot.conf') {
   if (!(Test-Path -LiteralPath (Join-Path $builder "config/includes.chroot/$asset")) -or !$live.Contains($asset)) {throw "Missing kiosk policy: $asset"}
 }
-foreach ($asset in 'cloudos-datamount','cloudos-vhdxprep','cloudos-install','cloudos-factory-native') {
+foreach ($asset in 'cloudos-datamount','cloudos-vhdxprep','cloudos-install','cloudos-factory-native','cloudos-expand','cloudos-capture','cloudos-systems','cloudos-lan-provision') {
   foreach ($text in $live,$stage,$hook) { if (!$text.Contains($asset)) {throw "Missing native tool: $asset"} }
 }
+foreach ($text in $live,$stage) {if (!$text.Contains('cloudos-lan-guide.zh-CN.md')) {throw 'Missing LAN operator runbook'}}
 foreach ($text in $live,$stage,$hook) {
   if ($text.Contains('cloudos-gui-acceptance')) {throw 'The acceptance pointer must never be installed in standard media'}
 }

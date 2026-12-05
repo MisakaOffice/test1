@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"clouddesktop/guestool/internal/factorynative"
+	"clouddesktop/guestool/internal/imagerelease"
 	"clouddesktop/guestool/internal/nativegate"
 )
 
@@ -57,8 +58,7 @@ func (ctl FactoryController) doVersioned(ctx context.Context, req Request) (Repl
 		return fail(ctl.StateError)
 	}
 	boots := versionBoots(verb)
-	requiresGrant := req.Action == "desktop-image" && !ctl.DebugImageActions
-	if ctl.RunVersionHelper == nil || boots && ctl.PersistVersionHandoff == nil || requiresGrant && ctl.ConsumeImageGrant == nil {
+	if ctl.RunVersionHelper == nil || boots && ctl.PersistVersionHandoff == nil {
 		return fail(errors.New("映像基线运行环境不可用；不会修改映像或请求重启"))
 	}
 	run := func(command string) (factorynative.VersionResult, error) {
@@ -80,11 +80,6 @@ func (ctl FactoryController) doVersioned(ctx context.Context, req Request) (Repl
 		}
 		if err := ctx.Err(); err != nil {
 			return fail(err)
-		}
-		if requiresGrant {
-			if err := ctl.ConsumeImageGrant(ctl.SystemID, req.Operation); err != nil {
-				return fail(err)
-			}
 		}
 	}
 	result, err := run(verb)
@@ -112,16 +107,19 @@ func (ctl FactoryController) doVersioned(ctx context.Context, req Request) (Repl
 	reply.Ready = true
 	reply.Reason = result.MaintenanceWarning
 	reply.FactoryBaseline.Name = result.Version
-	reply.ImageUpdates = &ImageUpdates{Version: result.Version, Draft: result.Draft, Previous: result.Previous, DebugNoGrant: ctl.DebugImageActions}
+	reply.ImageUpdates = &ImageUpdates{Version: result.Version, Draft: result.Draft, Previous: result.Previous, UpdateWorkflowNoGrant: true, DebugNoGrant: true,
+		PublishedRevision: result.PublishedRevision, PublishedReleaseID: result.PublishedReleaseID}
 	return reply, nil
 }
 
 func matchesImageResult(verb string, before, after factorynative.VersionResult) bool {
-	samePublished := after.PublishedGeneration == before.PublishedGeneration
+	samePublished := after.PublishedGeneration == before.PublishedGeneration && after.PublishedRevision == before.PublishedRevision && after.PublishedReleaseID == before.PublishedReleaseID
 	sameSelection := after.Version == before.Version && after.Previous == before.Previous
 	switch verb {
 	case "baseline-publish":
-		return before.Draft && !after.Draft && after.Version == "V1" && after.PublishedGeneration > before.PublishedGeneration
+		return before.Draft && !after.Draft && after.Version == "V1" && after.PublishedGeneration > before.PublishedGeneration &&
+			(before.PublishedRevision == 0 && after.PublishedRevision <= 1 ||
+				before.PublishedRevision != 0 && after.PublishedRevision == before.PublishedRevision+1 && after.PublishedReleaseID != before.PublishedReleaseID)
 	case "baseline-rollback":
 		return samePublished && after.Version == before.Previous && after.Previous == before.Version && after.Draft == before.Draft
 	case "baseline-start":
@@ -154,6 +152,7 @@ func versionBoots(verb string) bool {
 }
 
 var versionBoot = regexp.MustCompile(`^[0-9A-F]{4}$`)
+var versionRelease = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 func decodeVersionReceipt(data []byte, system, verb string) (factorynative.VersionResult, error) {
 	var empty factorynative.VersionResult
@@ -173,6 +172,14 @@ func decodeVersionReceipt(data []byte, system, verb string) (factorynative.Versi
 		return empty, invalid
 	}
 	keys := []string{"schemaVersion", "systemId", "action", "version", "draft", "previous", "publishedGeneration", "verification"}
+	_, hasRevision := fields["publishedRevision"]
+	_, hasRelease := fields["publishedReleaseId"]
+	if hasRevision != hasRelease {
+		return empty, invalid
+	}
+	if hasRelease {
+		keys = append(keys, "publishedRevision", "publishedReleaseId")
+	}
 	boots := versionBoots(verb)
 	if boots {
 		keys = append(keys, "bootSlot", "bootNext")
@@ -191,6 +198,10 @@ func decodeVersionReceipt(data []byte, system, verb string) (factorynative.Versi
 	var result factorynative.VersionResult
 	if json.Unmarshal(data, &result) != nil || result.SchemaVersion != factorynative.VersionReceiptSchema || result.SystemID != system || result.Action != verb ||
 		result.Verification != verification || boots && !versionBoot.MatchString(result.BootNext) {
+		return empty, invalid
+	}
+	if hasRelease && (result.PublishedGeneration == 0 || result.PublishedRevision == 0 || result.PublishedRevision > imagerelease.MaxRecords ||
+		!versionRelease.MatchString(result.PublishedReleaseID) || result.PublishedReleaseID == "0000000000000000000000000000000000000000000000000000000000000000") {
 		return empty, invalid
 	}
 	if result.PublishedGeneration == 0 {

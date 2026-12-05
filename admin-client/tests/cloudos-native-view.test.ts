@@ -121,20 +121,20 @@ describe("CloudOS single-disk deployment guide", () => {
     expect(document.body.querySelector("[aria-label='单盘部署指南']")).toBeNull();
   });
 
-  it("explains actionable maintenance steps without claiming the ordinary login grants identity", async () => {
+  it("explains local confirmation, registration and the personal disk binding", async () => {
     const runtime = mockRuntime();
     wrapper = mount(CloudOSBootView, { props: { runtime }, attachTo: document.body });
     await flushPromises();
     await click("open-native-deployment-guide");
     const text = deploymentGuide().textContent;
     for (const message of ["首次安装", "受信任的运维介质", "从 U 盘导入", "添加镜像", "U 盘 / 移动硬盘", "首次准备",
-      "已有的受信任维护会话", "刷新状态（只读）", "不授予本机身份或维护权限", "没有 D: 也能启动已就绪的 C:",
+      "本机确认", "刷新状态（只读）", "只有本机已绑定的用户", "没有 D: 也能启动已就绪的 C:",
       "请联系终端运维"]) {
       expect(text).toContain(message);
     }
     await click("close-native-deployment-guide");
     await click("import-system");
-    expect(document.body.querySelector(".login-modal-copy")?.textContent).toContain("不授予本机身份或维护权限");
+    expect(document.body.querySelector("input[type='password']")).toBeNull();
     expect(runtime.importSystem).not.toHaveBeenCalled();
     expect(runtime.importMediaImage).not.toHaveBeenCalled();
   });
@@ -224,18 +224,18 @@ describe("CloudOS single-disk native desktop", () => {
     expect(runtime.reboot).not.toHaveBeenCalled();
   });
 
-  it("points an unregistered terminal to maintenance without treating an admin role as local authorization", async () => {
+  it("points an unregistered terminal to maintenance without treating a role as registration", async () => {
     const runtime = mockRuntime();
     runtime.nativeStatus.mockResolvedValue({ ...pending, status: "unconfigured", data_state: "unavailable", reason: "尚未登记单盘终端" });
-    runtime.nativePrepare.mockResolvedValue({ ok: false, errorCode: "native-admin-required", message: "此操作仅在受信任的终端管理员维护会话中可用。" });
+    runtime.nativePrepare.mockResolvedValue({ ok: false, errorCode: "unconfigured", message: "尚未登记单盘终端，未准备原生桌面。" });
     await openNative(runtime);
     expect(document.body.textContent).toContain("请联系终端运维");
-    expect(document.body.textContent).toContain("不授予本机身份或维护权限");
+    expect(document.body.textContent).toContain("仍须通过终端登记");
     expect(document.body.textContent).toContain("受信任的运维介质");
     expect(button("native-start").disabled).toBe(true);
     await field("原生桌面角色", "admin");
     await click("native-prepare");
-    expect(document.body.textContent).toContain("此操作仅在受信任的终端管理员维护会话中可用。");
+    expect(document.body.textContent).toContain("尚未登记单盘终端，未准备原生桌面。");
     expect(document.body.textContent).not.toContain("正在处理原生桌面请求");
     expect(runtime.nativeStart).not.toHaveBeenCalled();
     expect(runtime.reboot).not.toHaveBeenCalled();

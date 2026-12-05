@@ -5,10 +5,19 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"clouddesktop/guestool/internal/disklayout"
 )
+
+func TestCLIInstallRecognizesExplicitEraseAndUEFIFlags(t *testing.T) {
+	var stdout bytes.Buffer
+	err := run(t.Context(), []string{"install", "--target", "/dev/nonexistent-cloudos-test", "--source-root", "/nonexistent-cloudos-test", "--erase-existing", "--register-uefi"}, &stdout)
+	if err == nil || strings.Contains(err.Error(), "flag provided but not defined") || stdout.Len() != 0 {
+		t.Fatalf("expected a refused install, not unknown flags or success: stdout=%q err=%v", stdout.String(), err)
+	}
+}
 
 func TestCLIFixtureWritesOnlyNewImage(t *testing.T) {
 	output := filepath.Join(t.TempDir(), "single-disk.img")
@@ -52,6 +61,16 @@ func TestCLIRejectsUnsafeArguments(t *testing.T) {
 	} {
 		if err := run(t.Context(), arguments, &bytes.Buffer{}); err == nil {
 			t.Fatalf("accepted unsafe or incomplete arguments: %v", arguments)
+		}
+	}
+}
+
+func TestSourceCheckRequiresOnlySource(t *testing.T) {
+	for _, args := range [][]string{{"check-source"}, {"check-source", "--target", "/dev/sda"}, {"check-source", "--source-root", t.TempDir()}} {
+		var output bytes.Buffer
+		err := run(t.Context(), args, &output)
+		if err == nil || strings.Contains(err.Error(), "unknown command") || output.Len() != 0 {
+			t.Fatalf("%v: unexpected result %q %v", args, output.String(), err)
 		}
 	}
 }

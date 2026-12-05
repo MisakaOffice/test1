@@ -163,6 +163,10 @@ func (store versionStorage) checkChain(ctx context.Context, mount versionMount, 
 }
 
 func (store versionStorage) initialize(ctx context.Context, persist func(base, blank baseline.Artifact, legacy string) error) error {
+	return store.initializeCatalog(ctx, false, persist)
+}
+
+func (store versionStorage) initializeCatalog(ctx context.Context, fromFreshSeal bool, persist func(base, blank baseline.Artifact, legacy string) error) error {
 	check := newVersionPreflight()
 	for _, name := range imageNames {
 		if err := store.observe(ctx, check, name, ""); err != nil {
@@ -182,8 +186,10 @@ func (store versionStorage) initialize(ctx context.Context, persist func(base, b
 			objects[index] = object
 			sources[index] = object.source(name).Source
 		}
-		if err := authenticateBaseline(ctx, store.host.registered, sources); err != nil {
-			return err
+		if !fromFreshSeal {
+			if err := authenticateBaseline(ctx, store.host.registered, sources); err != nil {
+				return err
+			}
 		}
 		base := []versionSource{objects[0].source(baseName)}
 		_, active, fingerprints, err := readVersionChain(ctx, base, nil, objects[1].source(activeName))

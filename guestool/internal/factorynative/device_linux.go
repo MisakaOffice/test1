@@ -76,6 +76,10 @@ func openBlock(path, dev string, flags int) (*os.File, error) {
 }
 
 func findDisk(ctx context.Context, registered profile) (diskTarget, error) {
+	return findDiskMode(ctx, registered, false)
+}
+
+func findDiskMode(ctx context.Context, registered profile, provision bool) (diskTarget, error) {
 	mounts, err := readMounts(mountInfoPath)
 	if err != nil {
 		return diskTarget{}, err
@@ -150,7 +154,14 @@ func findDisk(ctx context.Context, registered profile) (diskTarget, error) {
 	if err := errors.Join(err, file.Close()); err != nil {
 		return result, fmt.Errorf("on-disk GPT: %w", err)
 	}
-	if err := validateOuter(registered, result.table); err != nil {
+	if provision {
+		if err := validatePartitionTypes(result.table, espType, msrType, linuxType, basicType); err != nil {
+			return result, err
+		}
+		if registered.disk != result.table.id {
+			return result, errors.New("confirmed GUID does not identify the running CloudOS disk")
+		}
+	} else if err := validateOuter(registered, result.table); err != nil {
 		return result, err
 	}
 	if err := findKernelParts(&result, physical); err != nil {

@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -22,7 +23,53 @@ func PreviewInstall(ctx context.Context, request InstallRequest) (InstallPreview
 }
 
 func InstallEmptyDisk(ctx context.Context, request InstallRequest) (Identity, error) {
+	if request.EraseExisting || request.RegisterUEFI {
+		return Identity{}, errors.New("use the explicit selected-disk installer for erase or firmware registration")
+	}
 	return runInstall(ctx, request, os.Geteuid(), inspectInstallTarget, applyLinuxInstall)
+}
+
+func InstallSelectedDisk(ctx context.Context, request InstallRequest) (InstallResult, error) {
+	result := InstallResult{Layout: "installed", CloudLoader: BootLoaderPath, BootRegistration: "unconfigured"}
+	identity, err := runInstall(ctx, request, os.Geteuid(), inspectInstallTarget, func(ctx context.Context, target installTarget) (Identity, error) {
+		identity, err := applyLinuxInstall(ctx, target)
+		if err == nil && target.UEFIReady {
+			result.BootRegistration = "registered"
+			result.CloudBoot = fmt.Sprintf("%04X", target.firmwareSlot)
+		}
+		return identity, err
+	})
+	if err != nil {
+		return InstallResult{}, err
+	}
+	result.Identity = identity
+	return result, nil
+}
+
+func CheckInstallSource(ctx context.Context, path string) (string, error) {
+	root, err := os.OpenRoot(path)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	source, err := root.Open(".")
+	if err != nil {
+		return "", err
+	}
+	defer source.Close()
+	boot, err := inspectInstallTree(ctx, root, source)
+	return boot.version, err
+}
+
+func inspectInstallTree(ctx context.Context, root *os.Root, source *os.File) (debianBoot, error) {
+	if err := checkSourceTree(root); err != nil {
+		return debianBoot{}, err
+	}
+	boot, err := loadDebianBoot(root)
+	if err != nil {
+		return debianBoot{}, err
+	}
+	return boot, verifyDebianBootSource(ctx, root, source, boot)
 }
 
 func inspectInstallTarget(ctx context.Context, request InstallRequest) (installTarget, error) {
@@ -71,19 +118,20 @@ func inspectInstallTarget(ctx context.Context, request InstallRequest) (installT
 	if err != nil {
 		return installTarget{}, err
 	}
-	if err := verifyEmptyCandidate(*candidate, mounts, sourceDisks); err != nil {
-		return installTarget{}, err
-	}
 	seq, err := linuxLocalDiskSequence(number)
 	if err != nil {
 		return installTarget{}, err
 	}
-	plan, err := PreviewWithSectorSize(candidate.SizeBytes, request.CloudGiB, candidate.SectorBytes)
+	plan, err := PreviewWithTail(candidate.SizeBytes, request.CloudGiB, candidate.SectorBytes, request.ReserveTailGiB)
 	if err != nil {
 		return installTarget{}, err
 	}
 	if candidate.SizeBytes > math.MaxInt64 {
 		return installTarget{}, errors.New("disk size exceeds installer offset range")
+	}
+	bootID, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil || !validGUID(strings.TrimSpace(string(bootID))) {
+		return installTarget{}, errors.New("cannot identify this kernel boot for confirmation")
 	}
 	root, err := os.OpenRoot(request.SourceRoot)
 	if err != nil {
@@ -98,29 +146,94 @@ func inspectInstallTarget(ctx context.Context, request InstallRequest) (installT
 	if visible, err := linuxFileMountID(source); err != nil || visible != sourceMountID {
 		return installTarget{}, errors.New("installation source changed during preflight")
 	}
-	if err := checkSourceTree(root); err != nil {
-		return installTarget{}, err
-	}
-	boot, err := loadDebianBoot(root)
+	boot, err := inspectInstallTree(ctx, root, source)
 	if err != nil {
-		return installTarget{}, err
-	}
-	if err := verifyDebianBootSource(ctx, root, source, boot); err != nil {
 		return installTarget{}, err
 	}
 	target := installTarget{
 		InstallPreview: InstallPreview{
 			TargetDisk: canonical, SourceRoot: request.SourceRoot, LogicalSectorBytes: candidate.SectorBytes,
-			KernelVersion: boot.version, CloudLoader: BootLoaderPath, Plan: plan,
+			KernelVersion: boot.version, CloudLoader: BootLoaderPath, Plan: plan, EraseExisting: request.EraseExisting,
+			ExistingPartitions: []InstallPartition{}, PartitionTable: candidate.TableType, UEFIReady: request.RegisterUEFI,
 		},
 		number:          number,
 		sourceDisks:     sourceDisks,
 		diskSeq:         seq,
 		sourceMountID:   sourceMountID,
 		bootFingerprint: boot.fingerprint(),
+		bootID:          strings.TrimSpace(string(bootID)),
+	}
+	if request.EraseExisting {
+		if err := verifyEraseCandidate(*candidate, mounts, sourceDisks); err != nil {
+			return installTarget{}, err
+		}
+		disk, err := os.OpenFile(canonical, os.O_RDONLY|syscall.O_EXCL|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			return installTarget{}, fmt.Errorf("inspect offline erase target: %w", err)
+		}
+		defer disk.Close()
+		fingerprint, parts, err := inspectErasure(ctx, disk, target, *candidate)
+		if err != nil {
+			return installTarget{}, err
+		}
+		target.partitionFingerprint, target.ExistingPartitions = fingerprint, parts
+	} else if err := verifyEmptyCandidate(*candidate, mounts, sourceDisks); err != nil {
+		return installTarget{}, err
+	}
+	if request.RegisterUEFI {
+		state, err := inspectInstallFirmware()
+		if err != nil {
+			return installTarget{}, err
+		}
+		target.firmwareSlot, err = state.freeSlot()
+		if err != nil {
+			return installTarget{}, err
+		}
+		target.firmwareFingerprint = state.fingerprint()
 	}
 	target.setConfirmation()
 	return target, ctx.Err()
+}
+
+func inspectErasure(ctx context.Context, disk *os.File, target installTarget, candidate blockDevice) (string, []InstallPartition, error) {
+	if err := verifyOpenTarget(disk, target); err != nil {
+		return "", nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", nil, err
+	}
+	sector := target.LogicalSectorBytes
+	table, err := inspectEraseGPT(disk, target.Plan.TotalBytes, sector)
+	if err != nil {
+		return "", nil, err
+	}
+	var guid [16]byte
+	putGPTGUID(guid[:], candidate.TableGUID)
+	if guid != table.guid || len(candidate.Children) != len(table.partitions) {
+		return "", nil, errors.New("target GPT and kernel partition inventory disagree")
+	}
+	parent, err := linuxBlockLocation(target.number, false)
+	if err != nil {
+		return "", nil, err
+	}
+	parts := make([]InstallPartition, len(table.partitions))
+	for _, child := range candidate.Children {
+		location, err := linuxBlockLocation(child.Number, true)
+		if err != nil || filepath.Dir(location.path) != parent.path || filepath.Base(location.path) != child.Name {
+			return "", nil, errors.New("target partition sysfs ancestry is inconsistent")
+		}
+		index := slices.IndexFunc(table.partitions, func(part eraseGPTPart) bool { return part.number == location.partition })
+		if index < 0 || parts[index].Device != "" {
+			return "", nil, errors.New("unexpected target partition number")
+		}
+		part := table.partitions[index]
+		putGPTGUID(guid[:], child.PartGUID)
+		if guid != part.guid || child.Start512*512 != part.first*sector || child.SizeBytes != (part.last-part.first+1)*sector {
+			return "", nil, errors.New("target partition geometry or GUID changed")
+		}
+		parts[index] = InstallPartition{"/dev/" + child.Name, strings.ToLower(child.PartGUID), child.Filesystem, part.first * sector, child.SizeBytes}
+	}
+	return table.fingerprint, parts, nil
 }
 
 func inspectInstallSource(source string, mounts []mountEntry, devices []blockDevice) (string, uint64, error) {
@@ -137,12 +250,27 @@ func inspectInstallSource(source string, mounts []mountEntry, devices []blockDev
 		return "", 0, err
 	}
 	excluded := []string{disk}
+	rootOverlay, liveMedium := false, false
 	for _, entry := range mounts {
-		if entry.Target == "/" || entry.Target == "/run/live/medium" {
-			if backing, err := diskForSourceNumber(devices, entry.Number); err == nil && !slices.Contains(excluded, backing) {
-				excluded = append(excluded, backing)
-			}
+		isMedium := entry.Target == "/run/live/medium" || entry.Target == "/lib/live/mount/medium" || entry.Target == "/usr/lib/live/mount/medium"
+		if entry.Target != "/" && !isMedium {
+			continue
 		}
+		if entry.Target == "/" && entry.Filesystem == "overlay" {
+			rootOverlay = true
+			continue
+		}
+		backing, err := verifiedSourceDisk(devices, entry.Number)
+		if err != nil {
+			return "", 0, fmt.Errorf("cannot resolve physical backing for %s: %w", entry.Target, err)
+		}
+		liveMedium = liveMedium || isMedium
+		if !slices.Contains(excluded, backing) {
+			excluded = append(excluded, backing)
+		}
+	}
+	if rootOverlay && !liveMedium {
+		return "", 0, errors.New("cannot verify the physical Live medium for the running overlay")
 	}
 	slices.Sort(excluded)
 	return strings.Join(excluded, ","), exact.ID, nil
@@ -160,7 +288,7 @@ func exactInstallSourceMount(source string, mounts []mountEntry) (mountEntry, er
 			return mountEntry{}, errors.New("installation source contains a nested mount")
 		}
 	}
-	if exact.Root != "/" || exact.ID == 0 || !readOnlyMount(exact.VFSOptions) {
+	if exact.Root != "/" || exact.ID == 0 || !readOnlyMount(exact.VFSOptions) || !readOnlyMount(exact.FSOptions) {
 		return mountEntry{}, errors.New("installation source must be an exact, read-only mount of a complete CloudOS root filesystem")
 	}
 	return exact, nil
@@ -292,6 +420,17 @@ func checkSourceTree(root *os.Root) error {
 	if err := verifyInstallDirectories(root); err != nil {
 		return fmt.Errorf("unsafe installation source: %w", err)
 	}
+	if info, err := root.Lstat("etc/fstab"); !errors.Is(err, os.ErrNotExist) && (err != nil || !info.Mode().IsRegular()) {
+		return errors.New("source fstab is not a regular file")
+	}
+	for _, directory := range installMountDirectories {
+		if _, err := root.Lstat(directory); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err := verifyEmptyInstallMount(root, directory); err != nil {
+			return err
+		}
+	}
 	for _, executable := range []string{"usr/lib/systemd/systemd", "usr/local/libexec/cloudos-runtime", "usr/local/libexec/cloudos-agent"} {
 		info, err := root.Stat(executable)
 		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
@@ -304,6 +443,26 @@ func checkSourceTree(root *os.Root) error {
 		}
 	}
 	return nil
+}
+
+var installMountDirectories = [...]string{"boot/efi", "mnt/cloudos-wincache"}
+
+func verifyEmptyInstallMount(root *os.Root, directory string) error {
+	if err := verifyMountDirectory(root, directory); err != nil {
+		return err
+	}
+	mountDir, err := root.Open(directory)
+	if err != nil {
+		return err
+	}
+	entries, readErr := mountDir.Readdirnames(1)
+	if len(entries) != 0 || readErr == nil {
+		return errors.Join(fmt.Errorf("source mount directory %s is not empty", directory), mountDir.Close())
+	}
+	if errors.Is(readErr, io.EOF) {
+		readErr = nil
+	}
+	return errors.Join(readErr, mountDir.Close())
 }
 
 func verifyInstallDirectories(root *os.Root) error {

@@ -54,12 +54,21 @@ ln -sfn /usr/lib/cloudos-electron/electron "$INCLUDES_DIR/usr/bin/electron"
 (cd "$GUESTOOL_DIR" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "$INCLUDES_DIR/usr/local/libexec/cloudos-runtime" ./cmd/cloudos-runtime)
 (cd "$GUESTOOL_DIR" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "$INCLUDES_DIR/usr/local/libexec/cloudos-factory-native" ./cmd/cloudos-factory-native)
 (cd "$GUESTOOL_DIR" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "$INCLUDES_DIR/usr/local/libexec/cloudos-install" ./cmd/cloudos-install)
+for maintenance_tool in cloudos-capture cloudos-expand cloudos-systems; do
+  (cd "$GUESTOOL_DIR" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "$INCLUDES_DIR/usr/local/libexec/$maintenance_tool" "./cmd/$maintenance_tool")
+done
+install -d -m 0755 "$INCLUDES_DIR/usr/local/sbin"
+for admin_tool in cloudos-lan-provision; do
+  (cd "$GUESTOOL_DIR" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "$INCLUDES_DIR/usr/local/sbin/$admin_tool" "./cmd/$admin_tool")
+  chmod 0700 "$INCLUDES_DIR/usr/local/sbin/$admin_tool"
+done
 install -d -m 0755 "$INCLUDES_DIR/usr/local/share/cloudos/windows"
 for native_tool in cloudos-vhdxprep cloudos-datamount; do
   (cd "$GUESTOOL_DIR" && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o "$INCLUDES_DIR/usr/local/share/cloudos/windows/$native_tool.exe" "./cmd/$native_tool")
 done
 install -D -m 0644 "$CLOUDOS_ROOT/boot/native-vhdx.example.json" "$INCLUDES_DIR/usr/local/share/cloudos/native-vhdx.example.json"
 install -D -m 0644 "$CLOUDOS_ROOT/../docs/cloudos-single-ssd-pilot.md" "$INCLUDES_DIR/usr/local/share/doc/cloudos/single-ssd-pilot.md"
+install -D -m 0644 "$CLOUDOS_ROOT/../docs/cloudos-lan-guide.zh-CN.md" "$INCLUDES_DIR/usr/local/share/doc/cloudos/cloudos-lan-guide.zh-CN.md"
 install -D -m 0644 "$GUESTOOL_DIR/internal/disklayout/README.md" "$INCLUDES_DIR/usr/local/share/doc/cloudos/installer.md"
 install -D -m 0644 "$GUESTOOL_DIR/cmd/cloudos-vhdxprep/README.md" "$INCLUDES_DIR/usr/local/share/doc/cloudos/winpe.md"
 install -D -m 0644 "$GUESTOOL_DIR/cmd/cloudos-datamount/README.md" "$INCLUDES_DIR/usr/local/share/doc/cloudos/datamount.md"

@@ -1,11 +1,22 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+chown 0:0 /
+chmod 0755 /
+
 install -d -m 0755 /usr/local/libexec
 test -s /usr/local/share/cloudos/windows/cloudos-vhdxprep.exe
 test -s /usr/local/share/cloudos/windows/cloudos-datamount.exe
 test -x /usr/local/libexec/cloudos-install
 test -x /usr/local/libexec/cloudos-factory-native
+for maintenance_tool in cloudos-expand cloudos-systems cloudos-capture; do
+  test -x "/usr/local/libexec/$maintenance_tool"
+done
+for admin_tool in cloudos-lan-provision; do
+  tool="/usr/local/sbin/$admin_tool"
+  test -f "$tool" && test ! -L "$tool" || exit 1
+  test "$(stat -c '%u:%g:%a' "$tool")" = '0:0:700'
+done
 install -d -m 0755 /tci/cache /tci/logs /tci/systems /tci/snapshots /tci/materialization
 chmod 0755 \
 	/usr/local/libexec/cloudos-agent \
@@ -13,4 +24,5 @@ chmod 0755 \
 chown root:root /etc/sudoers.d/tci-cloudos-runtime
 chmod 0440 /etc/sudoers.d/tci-cloudos-runtime
 visudo -cf /etc/sudoers.d/tci-cloudos-runtime
+/usr/local/libexec/cloudos-install check-source --source-root /
 ELECTRON_RUN_AS_NODE=1 /usr/bin/electron -e 'console.log("CloudOS Electron", process.versions.electron)'

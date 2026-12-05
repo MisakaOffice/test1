@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { Alert, Button, Card, Checkbox, Input, Modal, Space, Tag } from "ant-design-vue";
+import { Alert, Button, Card, Checkbox, Modal, Space, Tag } from "ant-design-vue";
 import ImportMediaPicker from "../cloudos/ImportMediaPicker.vue";
 import LayerWorkflow from "../cloudos/LayerWorkflow.vue";
 import NativeDeploymentGuide from "../cloudos/NativeDeploymentGuide.vue";
@@ -21,13 +21,8 @@ const operationError = ref("");
 const operationMessage = ref("");
 const acknowledged = ref(false);
 const loading = ref(false);
-const loginOpen = ref(false);
 const addImageOpen = ref(false);
 const mediaPickerOpen = ref(false);
-const loginPassword = ref("");
-const loginError = ref("");
-let pendingAdminAction: (() => void) | undefined;
-const adminLoggedIn = ref(false);
 const operationProgress = ref<number | undefined>();
 const operationStage = ref("");
 const importStarted = ref(false);
@@ -66,7 +61,7 @@ async function refresh(): Promise<void> {
 }
 
 async function runImport(action: () => Promise<CloudOSOperationResult>): Promise<CloudOSOperationResult> {
-  if (!adminLoggedIn.value || importStarted.value || loading.value) {
+  if (importStarted.value || loading.value) {
     return { ok: false, message: "当前无法导入镜像，请稍后重试" };
   }
   importStarted.value = true;
@@ -90,57 +85,20 @@ async function runImport(action: () => Promise<CloudOSOperationResult>): Promise
   }
 }
 
-function requireAdmin(action: () => void): void {
-  if (!adminLoggedIn.value) {
-    openLogin(action);
-    return;
-  }
-  action();
-}
-
-function openLogin(action?: () => void): void {
-  pendingAdminAction = action;
-  loginError.value = "";
-  loginPassword.value = "";
-  loginOpen.value = true;
-}
-
-function login(): void {
-  if (!loginPassword.value.trim()) {
-    loginError.value = "请输入管理员密码";
-    return;
-  }
-  adminLoggedIn.value = true;
-  loginPassword.value = "";
-  loginOpen.value = false;
-  operationMessage.value = "已进入管理员模式";
-  const action = pendingAdminAction;
-  pendingAdminAction = undefined;
-  action?.();
-}
-
-function logout(): void {
-  if (importStarted.value) return;
-  adminLoggedIn.value = false;
-  addImageOpen.value = false;
-  mediaPickerOpen.value = false;
-  operationMessage.value = "已退出管理员模式，当前为访客模式";
-}
-
 function openAddImage(): void {
   if (importStarted.value || mediaPickerOpen.value) return;
-  requireAdmin(() => { addImageOpen.value = true; });
+  addImageOpen.value = true;
 }
 
 async function confirmImport(): Promise<void> {
-  if (!adminLoggedIn.value || !addImageOpen.value || loading.value || importStarted.value) return;
+  if (!addImageOpen.value || loading.value || importStarted.value) return;
   addImageOpen.value = false;
   const result = await runImport(() => props.runtime.importSystem(""));
   if (!result.ok && result.errorCode !== "cancelled") operationError.value = resultError(result);
 }
 
 function openMediaPicker(): void {
-  if (!adminLoggedIn.value || !addImageOpen.value || loading.value || importStarted.value) return;
+  if (!addImageOpen.value || loading.value || importStarted.value) return;
   addImageOpen.value = false;
   mediaPickerOpen.value = true;
 }
@@ -240,11 +198,9 @@ onMounted(refresh);
       <div class="cloudos-brand-block">
         <div class="cloudos-kicker">TCI CLOUD DESKTOP</div>
         <h1>希沃云桌面系统</h1>
-        <p>终端本地启动 · 镜像还原 · 管理员更新模式</p>
+        <p>终端本地启动 · 镜像还原 · 映像管理</p>
       </div>
       <Space>
-        <Tag :color="adminLoggedIn ? 'green' : 'blue'">{{ adminLoggedIn ? "管理员模式" : "访客模式" }}</Tag>
-        <Button v-if="adminLoggedIn" ghost :disabled="importStarted" @click="logout">退出管理员</Button>
         <Button ghost data-action="refresh" @click="refresh" :loading="loading">刷新</Button>
       </Space>
     </header>
@@ -300,7 +256,6 @@ onMounted(refresh);
         <div class="section-heading">设备信息</div>
         <Card size="small" class="terminal-info-card">
           <div class="terminal-info-title">CloudOS Terminal</div>
-          <div class="muted">模式：{{ adminLoggedIn ? "管理员更新模式" : "访客模式" }}</div>
         </Card>
         <div class="section-heading">旧版整盘操作 · 目标磁盘</div>
         <select v-if="eligibleDisks.length" v-model="selectedDiskPath" class="cloudos-select" aria-label="目标磁盘" :disabled="loading || !!operation">
@@ -324,9 +279,6 @@ onMounted(refresh);
     </section>
 
     <nav class="cloudos-bottom-actions" aria-label="CloudOS 操作">
-      <button class="cloudos-bottom-action" @click="openLogin()">
-        <span class="cloudos-bottom-icon">♙</span><span>{{ adminLoggedIn ? "管理员" : "未登录" }}</span>
-      </button>
       <button class="cloudos-bottom-action power" :disabled="loading || legacyBootPending" @click="runSafeAction(props.runtime.shutdown)">
         <span class="cloudos-bottom-icon">⏻</span><span>关机</span>
       </button>
@@ -336,19 +288,12 @@ onMounted(refresh);
     <NativeDesktopWorkflow v-if="nativeSystem" :system="nativeSystem" :runtime="props.runtime" @close="nativeSystem = undefined" />
     <NativeDeploymentGuide v-if="deploymentGuideOpen" :load-layout="props.runtime.nativeLayout" @close="deploymentGuideOpen = false" />
 
-    <Modal v-model:open="loginOpen" title="管理员登录" ok-text="登录" cancel-text="取消" @ok="login">
-      <div class="login-modal-copy">此处只切换菜单模式，不授予本机身份或维护权限。单盘部署、从 U 盘导入或首次准备请联系终端运维，在已有的受信任维护会话中进行。</div>
-      <Alert v-if="loginError" type="error" show-icon :message="loginError" />
-      <Input v-model:value="loginPassword" type="password" placeholder="请输入管理员密码" @press-enter="login" />
-    </Modal>
-
     <Modal v-model:open="addImageOpen" title="添加镜像" ok-text="选择并导入" cancel-text="取消" :ok-button-props="{ disabled: loading }" :confirm-loading="importStarted" @ok="confirmImport">
       <div class="add-image-dropzone">
         <div class="add-image-icon">▱</div>
         <div class="add-image-title">导入本地 QCOW2 镜像</div>
         <div class="muted">本地文件：点击“选择并导入”打开本机文件选择器。支持 .qcow2 / .qcow。导入只登记镜像，不会核验单盘原生启动条件。</div>
       </div>
-      <div class="import-maintenance-copy">从 U 盘导入请使用已有的受信任维护会话；完成后刷新镜像列表。</div>
       <Button block class="add-image-media" data-action="open-import-media" :disabled="loading" @click="openMediaPicker">U 盘 / 移动硬盘</Button>
     </Modal>
 
@@ -377,7 +322,6 @@ onMounted(refresh);
 </template>
 
 <style scoped>
-.import-maintenance-copy,
 .add-image-media {
   margin-top: 12px;
 }

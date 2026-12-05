@@ -1,7 +1,7 @@
 [Unit]
 Description=TCI CloudOS minimal Xorg/Openbox graphical session
-After=cloudos-boot-menu.service local-fs.target systemd-logind.service
-Wants=cloudos-boot-menu.service systemd-logind.service
+After=cloudos-boot-menu.service local-fs.target systemd-logind.service systemd-remount-fs.service
+Wants=cloudos-boot-menu.service systemd-logind.service systemd-remount-fs.service
 ConditionFileIsExecutable=/usr/bin/startx
 ConditionFileIsExecutable=/usr/bin/openbox-session
 

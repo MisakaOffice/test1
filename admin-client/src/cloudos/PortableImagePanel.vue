@@ -241,7 +241,8 @@ onBeforeUnmount(() => {
         </div>
       </template>
 
-      <p v-if="!updates.debugNoGrant" class="hint">开始前请由管理员在本机授权：<code>cloudos-image-authorize {{ systemId }} {{ action }}</code></p>
+      <p v-if="updates.debugNoGrant" class="hint">核对来源和目标后，请在本机确认。</p>
+      <p v-else class="hint">旧版运行时需要管理员在本机执行：<code>cloudos-image-authorize {{ systemId }} {{ action }}</code></p>
       <p v-if="activity" class="hint" role="status">{{ activityText[activity] }}</p>
       <p v-if="problem" class="error" role="alert">{{ problem }}</p>
       <p v-if="notice" class="hint" role="status">{{ notice }}</p>

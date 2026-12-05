@@ -23,14 +23,15 @@ import (
 )
 
 const (
-	factoryNativeConfigPath = "/etc/tci/factory-native.json"
-	nativeConfigPath        = "/etc/tci/native-vhdx.json"
-	volumeConfigPath        = "/etc/tci/desktop-volume.json"
-	factoryNativeHelperPath = "/usr/local/libexec/cloudos-factory-native"
-	factoryStateParent      = "/var/lib"
-	factoryStateName        = "cloudos-factory-native"
-	factoryStatePath        = factoryStateParent + "/" + factoryStateName
-	factoryBaselineKey      = "baseline-catalog.key"
+	factoryNativeConfigPath   = "/etc/tci/factory-native.json"
+	lanFirstInstallPolicyPath = "/etc/tci/lan-first-install.json"
+	nativeConfigPath          = "/etc/tci/native-vhdx.json"
+	volumeConfigPath          = "/etc/tci/desktop-volume.json"
+	factoryNativeHelperPath   = "/usr/local/libexec/cloudos-factory-native"
+	factoryStateParent        = "/var/lib"
+	factoryStateName          = "cloudos-factory-native"
+	factoryStatePath          = factoryStateParent + "/" + factoryStateName
+	factoryBaselineKey        = "baseline-catalog.key"
 )
 
 type factoryNativeProfile struct {
@@ -63,6 +64,11 @@ func selectDesktopRegistration(lstat func(string) (os.FileInfo, error)) (string,
 	if selected != factoryNativeConfigPath {
 		if versioned, err := factoryBaselineState(factoryStatePath, lstat); versioned || err != nil {
 			return "", errors.New("发现映像基线迁移记录，但缺少出厂桌面登记；禁止使用旧版启动方式")
+		}
+		if _, err := lstat(lanFirstInstallPolicyPath); err == nil {
+			return "", nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", fmt.Errorf("无法确认局域网首装状态；禁止使用旧版启动方式：%w", err)
 		}
 	}
 	return selected, nil

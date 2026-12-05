@@ -20,17 +20,6 @@ func validNativeID(value string) bool {
 	return nativeID.MatchString(value) && !strings.HasSuffix(value, ".") && !dosDevice.MatchString(value)
 }
 
-func requiresNativeMaintenance(command, role string) bool {
-	switch command {
-	case "native-layout", "native-status", "native-data-create":
-		return false
-	case "native-start":
-		return role != "guest" && role != "user"
-	default:
-		return true
-	}
-}
-
 type nativeRequest struct {
 	SystemID, Version, Role, Name string
 	SizeGB                        uint64
@@ -58,13 +47,15 @@ func handleNative(ctx context.Context, command string, args []string) (any, erro
 		flags.Uint64Var(&req.SizeGB, "disk-gb", 128, "nominal disk size in GB")
 	case "native-data-create":
 		flags.Uint64Var(&req.SizeGB, "size-gib", 0, "requested personal capacity in GiB")
-	default:
+	case "native-status", "native-prepare", "native-start", "native-reset", "native-snapshot", "native-publish":
 		flags.StringVar(&req.SystemID, "system-id", "", "registered desktop ID")
 		flags.StringVar(&req.Version, "version", "", "published version")
 		flags.StringVar(&req.Role, "role", "guest", "guest, user, admin")
 		if command == "native-snapshot" || command == "native-publish" {
 			flags.StringVar(&req.Name, "name", "", "new name")
 		}
+	default:
+		return nil, errNativeArguments
 	}
 	if err := flags.Parse(args); err != nil {
 		return nil, fmt.Errorf("%w: %s", errNativeArguments, err)

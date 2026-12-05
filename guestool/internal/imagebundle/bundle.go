@@ -12,6 +12,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+
+	"clouddesktop/guestool/internal/imagerelease"
 	"strconv"
 	"strings"
 )
@@ -54,6 +56,7 @@ type ExportRequest struct {
 	V0          Source
 	V1          *Source
 	Options     Options
+	Release     *imagerelease.History
 }
 
 type sourceView struct {
@@ -208,6 +211,15 @@ func Export(ctx context.Context, destination string, request ExportRequest) (Man
 	if err := validateSystem(request.SystemID, request.DefaultSlot, request.V1 != nil); err != nil {
 		return manifest, err
 	}
+	version := legacyVersion
+	if request.Release != nil {
+		if request.V1 == nil {
+			return manifest, fmt.Errorf("%w: release history requires V1", ErrFormat)
+		}
+		history := request.Release.Clone()
+		request.Release = &history
+		version = Version
+	}
 	destination, err := durablePath(destination)
 	if err != nil {
 		return manifest, err
@@ -222,7 +234,8 @@ func Export(ctx context.Context, destination string, request ExportRequest) (Man
 	members := make([]Member, len(sources))
 	readers := make([]io.ReaderAt, len(sources))
 	var total int64
-	offset := int64(Alignment)
+	firstMember, _ := manifestLayout(version)
+	offset := int64(firstMember)
 	for index, source := range sources {
 		view, err := openSource(ctx, source, MaxMemberSize)
 		if err != nil {
@@ -266,7 +279,7 @@ func Export(ctx context.Context, destination string, request ExportRequest) (Man
 			hashed += member.Size
 		}
 	}
-	manifest = Manifest{Version: Version, SystemID: request.SystemID, DefaultSlot: request.DefaultSlot, V0: members[0]}
+	manifest = Manifest{Version: version, SystemID: request.SystemID, DefaultSlot: request.DefaultSlot, V0: members[0], Release: request.Release}
 	if len(members) == 2 {
 		manifest.V1 = &members[1]
 	}
@@ -367,13 +380,17 @@ func Preview(ctx context.Context, input Source, options Options) (Manifest, erro
 }
 
 func sameManifest(left, right Manifest) bool {
-	if (left.V1 == nil) != (right.V1 == nil) {
+	if (left.V1 == nil) != (right.V1 == nil) || (left.Release == nil) != (right.Release == nil) {
 		return false
 	}
 	if left.V1 != nil && *left.V1 != *right.V1 {
 		return false
 	}
+	if left.Release != nil && !left.Release.Equal(*right.Release) {
+		return false
+	}
 	left.V1, right.V1 = nil, nil
+	left.Release, right.Release = nil, nil
 	return left == right
 }
 

@@ -48,6 +48,16 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'cloudos-factory-native Linux build failed' }
   & go build -trimpath -o (Join-Path $libexec 'cloudos-install') ./cmd/cloudos-install
   if ($LASTEXITCODE -ne 0) { throw 'cloudos-install Linux build failed' }
+  foreach ($tool in @('cloudos-capture', 'cloudos-expand', 'cloudos-systems')) {
+    & go build -trimpath -o (Join-Path $libexec $tool) "./cmd/$tool"
+    if ($LASTEXITCODE -ne 0) { throw "$tool Linux build failed" }
+  }
+  $adminTools = Join-Path $StageRoot 'rootfs\usr\local\sbin'
+  New-Item -ItemType Directory -Force -Path $adminTools | Out-Null
+  foreach ($adminTool in @('cloudos-lan-provision')) {
+    & go build -trimpath -o (Join-Path $adminTools $adminTool) "./cmd/$adminTool"
+    if ($LASTEXITCODE -ne 0) { throw "$adminTool Linux build failed" }
+  }
   $env:GOOS = 'windows'
   $windowsToolDir = Join-Path $StageRoot 'rootfs\usr\local\share\cloudos\windows'
   New-Item -ItemType Directory -Force -Path $windowsToolDir | Out-Null
@@ -73,6 +83,7 @@ Copy-Required (Join-Path $CloudOSRoot "agent\cloudos-agent.example.json") (Join-
 Copy-Required (Join-Path $CloudOSRoot 'boot\native-vhdx.example.json') (Join-Path $StageRoot 'rootfs\usr\local\share\cloudos\native-vhdx.example.json')
 $nativeDocs=Join-Path $StageRoot 'rootfs\usr\local\share\doc\cloudos'
 Copy-Required (Join-Path $RepoRoot 'docs\cloudos-single-ssd-pilot.md') (Join-Path $nativeDocs 'single-ssd-pilot.md')
+Copy-Required (Join-Path $RepoRoot 'docs\cloudos-lan-guide.zh-CN.md') (Join-Path $nativeDocs 'cloudos-lan-guide.zh-CN.md')
 Copy-Required (Join-Path $GuestoolRoot 'internal\disklayout\README.md') (Join-Path $nativeDocs 'installer.md')
 Copy-Required (Join-Path $GuestoolRoot 'cmd\cloudos-vhdxprep\README.md') (Join-Path $nativeDocs 'winpe.md')
 Copy-Required (Join-Path $GuestoolRoot 'cmd\cloudos-datamount\README.md') (Join-Path $nativeDocs 'datamount.md')

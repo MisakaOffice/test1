@@ -44,6 +44,19 @@ func Preview(totalBytes uint64, cloudGiB uint64) (Plan, error) {
 	return PreviewWithSectorSize(totalBytes, cloudGiB, 512)
 }
 
+func PreviewWithTail(totalBytes, cloudGiB, sectorBytes, reserveGiB uint64) (Plan, error) {
+	plan, err := PreviewWithSectorSize(totalBytes, cloudGiB, sectorBytes)
+	if err != nil {
+		return Plan{}, err
+	}
+	if reserveGiB > plan.CacheSharedBytes/gib {
+		return Plan{}, fmt.Errorf("reserving %d GiB at the disk tail would consume WINCACHE system headroom", reserveGiB)
+	}
+	plan.Partitions[3].SizeBytes -= reserveGiB * gib
+	plan.CacheSharedBytes -= reserveGiB * gib
+	return plan, nil
+}
+
 func PreviewWithSectorSize(totalBytes, cloudGiB, sectorBytes uint64) (Plan, error) {
 	if !validSectorSize(sectorBytes) || totalBytes == 0 || totalBytes%sectorBytes != 0 {
 		return Plan{}, fmt.Errorf("invalid disk geometry: %d bytes with %d-byte logical sectors", totalBytes, sectorBytes)

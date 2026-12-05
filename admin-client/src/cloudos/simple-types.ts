@@ -28,9 +28,12 @@ export type CloudOSImageSlot = "V0" | "V1";
 
 export interface CloudOSDesktopImageUpdates {
   debugNoGrant?: true;
+  updateWorkflowNoGrant?: true;
   version: CloudOSImageSlot;
   draft: boolean;
   previous: CloudOSImageSlot | "";
+  publishedRevision?: number;
+  publishedReleaseId?: string;
 }
 
 export function isCloudOSDesktopImageOperation(value: unknown): value is CloudOSDesktopImageOperation {
@@ -39,10 +42,14 @@ export function isCloudOSDesktopImageOperation(value: unknown): value is CloudOS
 
 export function isCloudOSDesktopImageUpdates(value: unknown): value is CloudOSDesktopImageUpdates {
   if (typeof value !== "object" || value === null || Array.isArray(value) ||
-    Object.keys(value).some((key) => !["version", "draft", "previous", "debugNoGrant"].includes(key)) ||
+    Object.keys(value).some((key) => !["version", "draft", "previous", "debugNoGrant", "updateWorkflowNoGrant", "publishedRevision", "publishedReleaseId"].includes(key)) ||
     (Object.hasOwn(value, "debugNoGrant") && (value as Record<string, unknown>).debugNoGrant !== true) ||
+    ("updateWorkflowNoGrant" in value && (!Object.hasOwn(value, "updateWorkflowNoGrant") || value.updateWorkflowNoGrant !== true)) ||
     !["version", "draft", "previous"].every((key) => Object.hasOwn(value, key))) return false;
-  const { version, draft, previous } = value as Record<string, unknown>;
+  const { version, draft, previous, publishedRevision, publishedReleaseId } = value as Record<string, unknown>;
+  if ((publishedRevision !== undefined || publishedReleaseId !== undefined) &&
+    (!previous || typeof publishedRevision !== "number" || !Number.isSafeInteger(publishedRevision) || publishedRevision < 1 ||
+      typeof publishedReleaseId !== "string" || !/^[a-f0-9]{64}$/.test(publishedReleaseId) || /^0+$/.test(publishedReleaseId))) return false;
   return typeof draft === "boolean" && (version === "V0" && (previous === "" || previous === "V1") ||
     version === "V1" && previous === "V0");
 }
@@ -58,6 +65,19 @@ export function cloudOSImageUpdateSource(updates: CloudOSDesktopImageUpdates): C
 export function canRunCloudOSDesktopImage(updates: CloudOSDesktopImageUpdates, operation: CloudOSDesktopImageOperation): boolean {
   if (operation === "rollback") return updates.previous !== "";
   return operation === "update" ? !updates.draft : updates.draft;
+}
+
+export function cloudOSDesktopImageNeedsGrant(updates: CloudOSDesktopImageUpdates, operation: CloudOSDesktopImageOperation): boolean {
+  if (updates.debugNoGrant === true) return false;
+  switch (operation) {
+    case "update":
+    case "resume":
+    case "publish":
+    case "discard":
+      return updates.updateWorkflowNoGrant !== true;
+    default:
+      return true;
+  }
 }
 
 export function cloudOSDesktopImageStartsWindows(operation: CloudOSDesktopImageOperation): boolean {

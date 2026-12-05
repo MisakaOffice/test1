@@ -6,6 +6,8 @@ import type { CloudOSOperationFailure } from "../../src/cloudos/types";
 import { cloudOSNativeRuntime, cloudOSRuntime, invalidNativeRequest, parseNativeExport, parseNativeSelection } from "./cloudos-runtime";
 import { registerCloudOSDesktopIpcHandlers } from "./cloudos-desktop-ipc";
 import { registerCloudOSPortableIpcHandlers } from "./cloudos-portable-ipc";
+import { registerCloudOSLanIpcHandlers } from "./cloudos-lan-ipc";
+import { maintenanceInput, maintenanceMutations, maintenanceRun } from "./cloudos-maintenance";
 
 type InvokeEvent = Electron.IpcMainInvokeEvent;
 type NativeAction = "nativePrepare" | "nativeStart" | "nativeReset" | "nativeSnapshot" | "nativePublish";
@@ -47,7 +49,6 @@ export function registerCloudOSBootIpcHandlers(
   let desktopBootRequested = false;
 
   const untrusted = () => failure("untrusted-renderer", "此 CloudOS 操作只允许从本机选单发起。");
-  const adminRequired = () => failure("native-admin-required", "此操作仅在受信任的终端管理员维护会话中可用。");
   const dataUnavailable = () => failure("native-data-unavailable", "当前终端未绑定个人盘、个人盘已存在或状态不可用。请刷新用户角色状态。");
 
   function handle<Result>(channel: string, handler: (event: InvokeEvent, args: unknown[]) => Result): void {
@@ -64,10 +65,12 @@ export function registerCloudOSBootIpcHandlers(
     }
   }
 
-  function withoutPendingBoot<Result>(operation: () => Promise<Result>): Promise<Result | CloudOSOperationFailure> {
+  function withoutPendingBoot<Result>(operation: () => Promise<Result>, lanOperation = false): Promise<Result | CloudOSOperationFailure> {
     return withWrite(async () => {
       if (desktopBootRequested) return failure("boot-next-pending", "已请求重启进入 Windows，请等待本机启动。");
       if (scheduledBoot) return failure("boot-next-pending", "已经安排一次性引导，请先处理重启确认。不会覆盖已安排的引导项。");
+      const lanBlocked = !lanOperation && checkActiveLan();
+      if (lanBlocked) return lanBlocked;
       const activeTransfer = checkActiveTransfer();
       if (activeTransfer) {
         const blocked = await activeTransfer;
@@ -102,6 +105,19 @@ export function registerCloudOSBootIpcHandlers(
 
   const desktopAuthorization = { isTrustedRenderer: isTrustedDesktopRenderer, documentGeneration, untrusted, confirm, withoutPendingBoot };
   const checkActiveTransfer = registerCloudOSPortableIpcHandlers(desktopAuthorization);
+  ipcMain.handle("cloudos:maintenance", (event, operation, args) => {
+    if (!isTrustedDesktopRenderer(event)) return untrusted();
+    const input = maintenanceInput(operation, args);
+    if (typeof operation !== "string" || input === undefined) return failure("invalid-request", "维护请求无效。");
+    if (!maintenanceMutations.has(operation)) return maintenanceRun(operation, input);
+    const frame = event.senderFrame;
+    const generation = documentGeneration(event);
+    return withoutPendingBoot(async () => {
+      if (!isTrustedDesktopRenderer(event) || event.senderFrame !== frame || documentGeneration(event) !== generation) return untrusted();
+      return maintenanceRun(operation, input);
+    });
+  });
+  const checkActiveLan = registerCloudOSLanIpcHandlers({ ...desktopAuthorization, withoutPendingBoot: (operation) => withoutPendingBoot(operation, true) });
   registerCloudOSDesktopIpcHandlers({ ...desktopAuthorization, markBootRequested: () => { desktopBootRequested = true; } });
 
   handle(channels.nativeLayout, (_event, args) => {
@@ -129,10 +145,12 @@ export function registerCloudOSBootIpcHandlers(
       const exportRequest = exporting ? parseNativeExport(args[0]) : undefined;
       const request = exporting ? exportRequest : parseNativeSelection(args[0]);
       if (!request) return invalidNativeRequest();
-      const maintenanceAuthorized = process.env.CLOUDOS_NATIVE_ADMIN_AUTHORIZED === "1";
-      if ((action !== "nativeStart" || request.role === "admin") && !maintenanceAuthorized) return adminRequired();
+      const frame = event.senderFrame;
+      const generation = documentGeneration(event);
+      const sameDocument = () => isTrustedRenderer(event) && event.senderFrame === frame && documentGeneration(event) === generation;
 
       return withoutPendingBoot(async () => {
+        if (!sameDocument()) return untrusted();
         let selected = request;
         if (action === "nativeStart" || (action === "nativeReset" && !request.version)) {
           const current = await cloudOSNativeRuntime.nativeStatus(request);
@@ -140,7 +158,7 @@ export function registerCloudOSBootIpcHandlers(
           if (action === "nativeStart" && !current.ready) return failure("native-not-ready", current.reason || "原生启动条件尚未通过核验。");
           selected = resolveSelection(request, current);
         }
-        if (selected.role === "admin" && !maintenanceAuthorized) return adminRequired();
+        if (!sameDocument()) return untrusted();
         if (action === "nativeReset" && !selected.version) {
           return failure("native-version-required", "无法确认要还原的版本，请先明确选择一个版本。");
         }
@@ -148,6 +166,7 @@ export function registerCloudOSBootIpcHandlers(
         const [title, effect] = actionDetails[action];
         const name = exportRequest ? `\n新标识：${exportRequest.name}` : "";
         const denied = await confirm(event, title, `${describeSelection(selected)}${name}\n${effect}`);
+        if (!sameDocument()) return untrusted();
         if (denied) return denied;
         if (action === "nativeSnapshot" || action === "nativePublish") {
           return exportRequest ? cloudOSNativeRuntime[action](exportRequest) : invalidNativeRequest();

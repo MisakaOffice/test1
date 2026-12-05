@@ -10,6 +10,8 @@ type VersionResult struct {
 	Draft               bool   `json:"draft"`
 	Previous            string `json:"previous"`
 	PublishedGeneration uint64 `json:"publishedGeneration"`
+	PublishedRevision   uint64 `json:"publishedRevision,omitempty"`
+	PublishedReleaseID  string `json:"publishedReleaseId,omitempty"`
 	BootSlot            string `json:"bootSlot,omitempty"`
 	BootNext            string `json:"bootNext,omitempty"`
 	Verification        string `json:"verification"`

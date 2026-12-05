@@ -12,8 +12,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"clouddesktop/guestool/internal/imagerelease"
 	"clouddesktop/guestool/internal/vhdx"
 )
 
@@ -126,8 +128,13 @@ func mustRead(t *testing.T, path string) []byte {
 
 func TestRoundTrip(t *testing.T) {
 	options := qemuOptions(t)
-	for _, slot := range []Slot{SlotV0, SlotV1} {
-		t.Run(string(slot), func(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		slot        Slot
+		withHistory bool
+	}{{"V0", SlotV0, false}, {"V1-legacy", SlotV1, false}, {"V1-release", SlotV1, true}} {
+		t.Run(test.name, func(t *testing.T) {
+			slot := test.slot
 			dir := t.TempDir()
 			base := fixtureBase(t, dir)
 			baseBytes := mustRead(t, base)
@@ -143,6 +150,17 @@ func TestRoundTrip(t *testing.T) {
 				writeChildPayload(t, child)
 				request.V1 = &Source{Path: child}
 				childBytes = mustRead(t, child)
+			}
+			if test.withHistory {
+				history, err := imagerelease.New(request.SystemID, request.V0.SHA256, strings.Repeat("1", 32), strings.Repeat("a", 64))
+				if err == nil {
+					childDigest := sha256.Sum256(childBytes)
+					history, err = history.Append(hex.EncodeToString(childDigest[:]))
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				request.Release = &history
 			}
 			stages := map[Stage]int64{}
 			request.Options.Progress = func(phase Stage, done, total int64) {
@@ -165,7 +183,8 @@ func TestRoundTrip(t *testing.T) {
 			}
 			input := Source{Reader: bytes.NewReader(packed), Size: int64(len(packed))}
 			preview, err := Preview(context.Background(), input, options)
-			if err != nil || preview.DefaultSlot != slot || preview.V0 != manifest.V0 || (preview.V1 == nil) != (slot == SlotV0) {
+			if err != nil || !sameManifest(preview, manifest) || preview.DefaultSlot != slot || (preview.V1 == nil) != (slot == SlotV0) ||
+				(preview.Release != nil) != test.withHistory || test.withHistory && !preview.Release.Equal(*request.Release) {
 				t.Fatalf("preview: %+v, %v", preview, err)
 			}
 			output := filepath.Join(dir, "staged")

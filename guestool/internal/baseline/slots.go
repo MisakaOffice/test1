@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+
+	"clouddesktop/guestool/internal/imagerelease"
 )
 
 type RetiredDraft struct {
@@ -180,6 +182,15 @@ func (catalog Catalog) validate() error {
 	if _, ok := catalog.identities(); !ok {
 		return ErrInvalid
 	}
+	if catalog.Release != nil {
+		head, ok := catalog.Release.Latest()
+		if !ok || catalog.Published == 0 || matchRelease(*catalog.Release, head.SystemID, catalog.Versions[0].Image.ContentDigest, catalog.Versions[1].Image.ContentDigest) != nil {
+			return ErrInvalid
+		}
+	}
+	if catalog.PendingRelease != nil && (catalog.Pending == nil || catalog.Pending.Plan.Action != Import) {
+		return ErrInvalid
+	}
 	if transaction := catalog.Pending; transaction != nil {
 		plan, err := catalog.planForIntent(transaction.Plan)
 		if err != nil || !validID(transaction.ID) || transaction.Revision != catalog.Revision || plan != transaction.Plan {
@@ -192,9 +203,16 @@ func (catalog Catalog) validate() error {
 func (catalog Catalog) planForIntent(intent Plan) (Plan, error) {
 	switch intent.Action {
 	case Import:
-		return catalog.importPlan(ImportRequest{BaseDigest: intent.BaseDigest, ImageDigest: intent.ImageDigest, Default: intent.Default, AllowDropV1: intent.AllowDropV1})
+		return catalog.importPlan(ImportRequest{BaseDigest: intent.BaseDigest, ImageDigest: intent.ImageDigest, Default: intent.Default, AllowDropV1: intent.AllowDropV1, Release: catalog.PendingRelease})
 	case RollbackMigration:
 		return catalog.migrationRollbackPlan()
+	case Publish:
+		plan, err := catalog.plan(Publish)
+		if intent.SystemID != "" && (!imagerelease.ValidSystemID(intent.SystemID) || !catalog.matchesSystem(intent.SystemID)) {
+			return Plan{}, ErrInvalid
+		}
+		plan.SystemID = intent.SystemID
+		return plan, err
 	default:
 		return catalog.plan(intent.Action)
 	}
@@ -231,6 +249,9 @@ func (catalog Catalog) plan(action Action) (Plan, error) {
 		if action == Publish {
 			if catalog.Draft.Parent != catalog.Published {
 				return Plan{}, errors.New("the update draft is not based on the latest released generation")
+			}
+			if catalog.Release != nil && len(catalog.Release.Records) >= imagerelease.MaxRecords {
+				return Plan{}, errors.New("release history limit reached")
 			}
 			if len(catalog.Detached)+len(catalog.OldOrdinary)+len(catalog.RetiredDrafts)+2 > maxVersions {
 				return Plan{}, errors.New("too many retained baseline files; verify and reclaim detached files before publishing")

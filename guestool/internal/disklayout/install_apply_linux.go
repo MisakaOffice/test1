@@ -1,11 +1,11 @@
 package disklayout
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,6 +45,13 @@ func requireTools(tools ...string) error {
 }
 
 func applyLinuxInstall(ctx context.Context, target installTarget) (identity Identity, resultErr error) {
+	phase := ""
+	defer func() {
+		if resultErr != nil && phase != "" {
+			identity = Identity{}
+			resultErr = fmt.Errorf("installation stopped during %s; the selected target may be partially initialized, and no automatic erase or retry was performed: %w", phase, resultErr)
+		}
+	}()
 	root, err := os.Open(target.SourceRoot)
 	if err != nil {
 		return Identity{}, err
@@ -77,7 +84,7 @@ func applyLinuxInstall(ctx context.Context, target installTarget) (identity Iden
 	}
 	disk, err := os.OpenFile(target.TargetDisk, os.O_RDWR|syscall.O_NOFOLLOW|syscall.O_EXCL|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return Identity{}, fmt.Errorf("claim empty target disk exclusively: %w", err)
+		return Identity{}, fmt.Errorf("claim confirmed target disk exclusively: %w", err)
 	}
 	defer disk.Close()
 	if err := syscall.Flock(int(disk.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
@@ -91,8 +98,10 @@ func applyLinuxInstall(ctx context.Context, target installTarget) (identity Iden
 		return Identity{}, err
 	}
 	defer func() { resultErr = errors.Join(resultErr, os.Remove(stage)) }()
-	if err := requireZeroDisk(ctx, disk, int64(target.Plan.TotalBytes)); err != nil {
-		return Identity{}, err
+	if !target.EraseExisting {
+		if err := requireZeroDisk(ctx, disk, int64(target.Plan.TotalBytes)); err != nil {
+			return Identity{}, err
+		}
 	}
 	if err := verifyOpenTarget(disk, target); err != nil {
 		return Identity{}, err
@@ -103,19 +112,38 @@ func applyLinuxInstall(ctx context.Context, target installTarget) (identity Iden
 	if err := recheckInstallSource(ctx, target, input); err != nil {
 		return Identity{}, err
 	}
+	if err := recheckClaimedInstallTarget(ctx, disk, target); err != nil {
+		return Identity{}, err
+	}
+	if target.UEFIReady {
+		state, err := inspectInstallFirmware()
+		if err != nil || state.fingerprint() != target.firmwareFingerprint {
+			return Identity{}, errors.Join(errors.New("UEFI boot state changed before target writes"), err)
+		}
+	}
+	if err := verifyOpenTarget(disk, target); err != nil {
+		return Identity{}, err
+	}
 	if err := ctx.Err(); err != nil {
 		return Identity{}, err
 	}
-	defer func() {
-		if resultErr != nil {
-			identity = Identity{}
-			resultErr = fmt.Errorf("installation stopped after attempting to write the GPT; the target may be partially initialized, and no automatic erase or retry was performed: %w", resultErr)
+	if target.EraseExisting {
+		phase = "explicit whole-disk erase"
+		if err := zeroConfirmedDisk(ctx, disk, int64(target.Plan.TotalBytes)); err != nil {
+			return Identity{}, err
 		}
-	}()
+		if err := disk.Sync(); err != nil {
+			return Identity{}, err
+		}
+	}
+	phase = "GPT write and readback"
 	if err := writeGPT(disk, target.Plan, target.LogicalSectorBytes, ids); err != nil {
 		return Identity{}, err
 	}
 	if err := disk.Sync(); err != nil {
+		return Identity{}, err
+	}
+	if err := verifyWrittenGPT(disk, target.Plan, target.LogicalSectorBytes, ids); err != nil {
 		return Identity{}, err
 	}
 	if err := blockIOCTL(disk, blkReadPartitions, nil); err != nil {
@@ -124,6 +152,7 @@ func applyLinuxInstall(ctx context.Context, target installTarget) (identity Iden
 	if err := disk.Close(); err != nil {
 		return Identity{}, err
 	}
+	phase = "partition identification and formatting"
 	if err := linuxInstallCommand(ctx, "/usr/bin/udevadm", nil, "trigger", "--settle", "--action=change", "--subsystem-match=block", "--sysname-match="+filepath.Base(target.TargetDisk)); err != nil {
 		return Identity{}, err
 	}
@@ -147,10 +176,86 @@ func applyLinuxInstall(ctx context.Context, target installTarget) (identity Iden
 	if err := formatNewPartitions(ctx, target, pins); err != nil {
 		return Identity{}, err
 	}
-	if err := populateInstalledRoot(ctx, root, stage, ids.Identity, pins, boot); err != nil {
+	phase = "system copy, boot files and filesystem readback"
+	cloudBoot := ""
+	if target.UEFIReady {
+		cloudBoot = fmt.Sprintf("%04X", target.firmwareSlot)
+	}
+	if err := populateInstalledRoot(ctx, root, stage, ids.Identity, pins, boot, cloudBoot); err != nil {
 		return Identity{}, err
 	}
+	if target.UEFIReady {
+		phase = "UEFI registration (system files staged; do not assume the default boot entry was installed)"
+		if err := verifyInstalledBootTarget(ctx, target, ids, pins[0]); err != nil {
+			return Identity{}, err
+		}
+		if err := registerInstallFirmware(ctx, target.firmwareFingerprint, target.firmwareSlot,
+			cloudInstallBootOption(target.Plan, target.LogicalSectorBytes, ids.ESPPARTUUID), inspectInstallFirmware, writeInstallEFI); err != nil {
+			return Identity{}, err
+		}
+	}
 	return ids.Identity, nil
+}
+
+func recheckClaimedInstallTarget(ctx context.Context, disk *os.File, target installTarget) error {
+	probe := linuxInspector()
+	devices, err := probe.blockDevices(ctx)
+	if err != nil {
+		return err
+	}
+	mounts, err := probe.mountTable(ctx)
+	if err != nil {
+		return err
+	}
+	sourceDisks, mountID, err := inspectInstallSource(target.SourceRoot, mounts, devices)
+	if err != nil || sourceDisks != target.sourceDisks || mountID != target.sourceMountID {
+		return errors.Join(errors.New("installation source or protected disk ancestry changed"), err)
+	}
+	var selected *blockDevice
+	for index := range devices {
+		if devices[index].Number == target.number {
+			if selected != nil {
+				return errors.New("ambiguous confirmed target disk")
+			}
+			selected = &devices[index]
+		}
+	}
+	if selected == nil {
+		return errors.New("confirmed target disk disappeared")
+	}
+	if !target.EraseExisting {
+		return verifyEmptyCandidate(*selected, mounts, sourceDisks)
+	}
+	if err := verifyEraseCandidate(*selected, mounts, sourceDisks); err != nil {
+		return err
+	}
+	fingerprint, parts, err := inspectErasure(ctx, disk, target, *selected)
+	if err != nil || fingerprint != target.partitionFingerprint || !slices.Equal(parts, target.ExistingPartitions) {
+		return errors.Join(errors.New("existing target partitions changed after confirmation"), err)
+	}
+	return nil
+}
+
+func verifyInstalledBootTarget(ctx context.Context, target installTarget, ids gptIDs, esp *os.File) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	disk, err := os.OpenFile(target.TargetDisk, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer disk.Close()
+	if err := verifyOpenTarget(disk, target); err != nil {
+		return err
+	}
+	if err := verifyWrittenGPT(disk, target.Plan, target.LogicalSectorBytes, ids); err != nil {
+		return err
+	}
+	number, err := linuxSourceDevice(esp.Name())
+	if err != nil {
+		return err
+	}
+	return verifyPinnedDisk(esp, number, target.diskSeq)
 }
 
 func recheckInstallSource(ctx context.Context, target installTarget, root *os.Root) error {
@@ -278,10 +383,6 @@ func pinNewPartition(target installTarget, part blockDevice, index int) (*os.Fil
 	return file, nil
 }
 
-func deviceName(name string) bool {
-	return name != "" && name != "." && name != ".." && strings.Trim(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") == ""
-}
-
 func formatNewPartitions(ctx context.Context, target installTarget, parts [4]*os.File) error {
 	for _, format := range []struct {
 		part       int
@@ -330,7 +431,7 @@ func verifyGRUBScript(ctx context.Context, boot debianBoot, identity Identity) (
 	return linuxInstallCommand(ctx, "/usr/bin/grub-script-check", nil, file.Name())
 }
 
-func populateInstalledRoot(ctx context.Context, source *os.File, stage string, identity Identity, parts [4]*os.File, boot debianBoot) (resultErr error) {
+func populateInstalledRoot(ctx context.Context, source *os.File, stage string, identity Identity, parts [4]*os.File, boot debianBoot, cloudBoot string) (resultErr error) {
 	if err := mountNewPartition(parts[2], stage, "ext4", ""); err != nil {
 		return err
 	}
@@ -376,8 +477,8 @@ func populateInstalledRoot(ctx context.Context, source *os.File, stage string, i
 	if err := ValidateInstalled(ctx, Mounts{ESP: esp, Cloud: stage, Cache: cache}, identity); err != nil {
 		return fmt.Errorf("verify staged topology: %w", err)
 	}
-	if !regularSourceFile(installed, "boot/initrd.img-"+boot.version) {
-		return errors.New("copied CloudOS root is missing its expected initramfs")
+	if initramfs, err := hashInstallFile(installed, "boot/initrd.img-"+boot.version); err != nil || initramfs != boot.initramfsSum {
+		return errors.Join(errors.New("copied CloudOS initramfs differs from the confirmed source"), err)
 	}
 	if kernel, err := readBootEFI(installed, "boot/vmlinuz-"+boot.version); err != nil {
 		return fmt.Errorf("verify copied CloudOS kernel: %w", err)
@@ -395,12 +496,40 @@ func populateInstalledRoot(ctx context.Context, source *os.File, stage string, i
 	if err := installed.MkdirAll(filepath.Join(strings.TrimPrefix(nativeMounts.Cache, "/"), controlRelative), 0700); err != nil {
 		return err
 	}
-	if err := writeInstalledConfig(installed, identity); err != nil {
+	if err := writeInstalledConfig(installed, identity, cloudBoot); err != nil {
 		return err
 	}
 	for _, filesystem := range []string{cache, esp, stage} {
 		if err := syncInstalledFilesystem(filesystem); err != nil {
 			return err
+		}
+	}
+	config, err := boot.config(identity)
+	if err != nil {
+		return err
+	}
+	for name, want := range map[string][]byte{
+		"EFI/debian/shimx64.efi": boot.shim,
+		"EFI/debian/grubx64.efi": boot.grub,
+		"EFI/debian/grub.cfg":    []byte(config),
+	} {
+		data, err := espRoot.ReadFile(name)
+		if err != nil || !bytes.Equal(data, want) {
+			return errors.Join(fmt.Errorf("installed EFI file %s failed readback", name), err)
+		}
+	}
+	input, err := os.OpenRoot(fmt.Sprintf("/proc/self/fd/%d", source.Fd()))
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	for _, name := range []string{"usr/lib/systemd/systemd", "usr/local/libexec/cloudos-runtime", "usr/local/libexec/cloudos-agent"} {
+		want, err := hashInstallFile(input, name)
+		if err != nil {
+			return err
+		}
+		if got, err := hashInstallFile(installed, name); err != nil || got != want {
+			return errors.Join(fmt.Errorf("installed system file %s failed readback", name), err)
 		}
 	}
 	return ctx.Err()
@@ -448,24 +577,12 @@ func prepareInstalledFstab(root *os.Root) error {
 }
 
 func prepareInstallMounts(root *os.Root) error {
-	for _, directory := range []string{"boot/efi", "mnt/cloudos-wincache"} {
+	for _, directory := range installMountDirectories {
 		if err := root.Mkdir(directory, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
 		}
-		if err := verifyMountDirectory(root, directory); err != nil {
+		if err := verifyEmptyInstallMount(root, directory); err != nil {
 			return err
-		}
-		mountDir, err := root.Open(directory)
-		if err != nil {
-			return err
-		}
-		entries, readErr := mountDir.Readdirnames(1)
-		mountDir.Close()
-		if len(entries) != 0 || readErr == nil {
-			return fmt.Errorf("source mount directory %s is not empty", directory)
-		}
-		if !errors.Is(readErr, io.EOF) {
-			return readErr
 		}
 	}
 	return nil
