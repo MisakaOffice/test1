@@ -32,6 +32,7 @@ func (catalog Catalog) importWindowsBundle(ctx context.Context, manifest imagebu
 		return Instance{}, err
 	}
 	request := Enrollment{Name: strings.TrimSpace(name), OSType: "windows", Version: "V0", LineageID: manifest.SystemID + ":" + manifest.V0.SHA256, Artifacts: []Artifact{{Role: RoleV0, Name: imagebundle.V0Filename, SHA256: manifest.V0.SHA256}}}
+	request.DefaultSlot = string(manifest.DefaultSlot)
 	if manifest.V1 != nil {
 		if manifest.Release == nil {
 			return Instance{}, errors.New("此 V1 包没有可验证的修订历史")

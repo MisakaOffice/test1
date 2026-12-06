@@ -3,8 +3,10 @@ package oscapture
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -13,6 +15,7 @@ import (
 	"testing"
 
 	"clouddesktop/guestool/internal/imagebundle"
+	"clouddesktop/guestool/internal/imagerelease"
 	"clouddesktop/guestool/internal/systemcatalog"
 	"clouddesktop/guestool/internal/vhdx"
 )
@@ -233,6 +236,75 @@ func TestBundleRoundTripPreservesSelectedVolume(t *testing.T) {
 	le.PutUint32(before[len(before)-sector512+28:], dataStart)
 	if !bytes.Equal(got, before) {
 		t.Fatal("bundle round trip changed NTFS payload")
+	}
+}
+
+func TestImportVersionedQCOWWithDefaultV0(t *testing.T) {
+	tool := os.Getenv("OSCAPTURE_QEMU_IMG")
+	if tool == "" {
+		var err error
+		tool, err = exec.LookPath("qemu-img")
+		if err != nil {
+			t.Skip("qemu-img unavailable")
+		}
+	}
+	root := t.TempDir()
+	raw, base, child := filepath.Join(root, "disk.raw"), filepath.Join(root, imagebundle.V0Filename), filepath.Join(root, imagebundle.V1Filename)
+	volume := testVolume(8192)
+	if err := stageRaw(t.Context(), raw, bytes.NewReader(volume), int64(len(volume)), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := convertFixed(t.Context(), tool, raw, base); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vhdx.CreateDifferencing(base, child, vhdx.DiffOptions{AbsoluteWin32Path: `W:\CloudOS\Boot\base.vhdx`}); err != nil {
+		t.Fatal(err)
+	}
+	digest := func(path string) string {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("%x", sha256.Sum256(data))
+	}
+	baseHash, childHash := digest(base), digest(child)
+	history, err := imagerelease.New("win-ltsc", baseHash, strings.Repeat("a", 32), childHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(root, "rolled-back.cloudos.qcow2")
+	if _, err := imagebundle.Export(t.Context(), bundle, imagebundle.ExportRequest{SystemID: "win-ltsc", DefaultSlot: imagebundle.SlotV0, V0: imagebundle.Source{Path: base}, V1: &imagebundle.Source{Path: child}, Release: &history, Options: imagebundle.Options{QEMUImg: tool}}); err != nil {
+		t.Fatal(err)
+	}
+	source := imagebundle.Source{Path: bundle}
+	manifest, err := imagebundle.Preview(t.Context(), source, imagebundle.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	backingParent := root
+	if volume := os.Getenv("OSCAPTURE_TEST_POOL_VOLUME"); volume != "" {
+		backingParent, err = os.MkdirTemp(volume, "cloudos-import-test-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.RemoveAll(backingParent); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	catalog := systemcatalog.Catalog{Dir: filepath.Join(root, "control"), BackingDir: filepath.Join(backingParent, "cache")}
+	instance, err := catalog.ImportWindowsBundle(t.Context(), source, manifest, "回退到 V0 的系统")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := catalog.List()
+	if err != nil || len(view.Systems) != 1 {
+		t.Fatalf("after reopening catalog: %+v %v", view, err)
+	}
+	loaded := view.Systems[0]
+	if loaded.InstanceID != instance.InstanceID || loaded.DefaultSlot != "V0" || loaded.V1Revision != 1 || len(loaded.Artifacts) != 2 || loaded.Artifacts[0].SHA256 != baseHash || loaded.Artifacts[1].SHA256 != childHash {
+		t.Fatalf("lost approved default or published V1: %+v", loaded)
 	}
 }
 

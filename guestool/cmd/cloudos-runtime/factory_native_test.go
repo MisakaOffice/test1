@@ -28,6 +28,26 @@ const factoryProfileFixture = `{
 }`
 
 func TestFactoryRegistrationAcceptsOnlyTheSchema(t *testing.T) {
+	t.Run("display name override", func(t *testing.T) {
+		data, err := encodeFactoryNativeName("win10-ltsc", "教学 Windows")
+		if err != nil {
+			t.Fatalf("encode: %v", err)
+		}
+		if name, err := decodeFactoryNativeName(data, "win10-ltsc"); err != nil || name != "教学 Windows" {
+			t.Fatalf("decode: %q, %v", name, err)
+		}
+		if _, err := decodeFactoryNativeName(data, "other"); err == nil {
+			t.Fatal("name override for another system id was accepted")
+		}
+		for _, bad := range []string{"", " padded", "line\nbreak", strings.Repeat("x", 257)} {
+			if _, err := encodeFactoryNativeName("win10-ltsc", bad); err == nil {
+				t.Errorf("invalid name %q was accepted", bad)
+			}
+		}
+		if _, err := decodeFactoryNativeName([]byte(`{"schemaVersion":1,"systemId":"win10-ltsc","name":"a","extra":1}`), "win10-ltsc"); err == nil {
+			t.Fatal("unknown field was accepted")
+		}
+	})
 	profile, err := decodeFactoryNativeProfile([]byte(factoryProfileFixture))
 	if err != nil || profile.SystemID != "win10-ltsc" || profile.Name != "Windows 10 LTSC 2021" {
 		t.Fatalf("valid profile: %+v, %v", profile, err)

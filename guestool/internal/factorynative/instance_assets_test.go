@@ -26,8 +26,12 @@ func TestInstanceAssetsUseIndependentWritableLeaf(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, slot := range []imagebundle.Slot{imagebundle.SlotV0, imagebundle.SlotV1} {
-		t.Run(string(slot), func(t *testing.T) {
+	for _, scenario := range []struct {
+		name  string
+		slot  imagebundle.Slot
+		hasV1 bool
+	}{{"V0-only", imagebundle.SlotV0, false}, {"V1-selected", imagebundle.SlotV1, true}, {"V0-with-retained-V1", imagebundle.SlotV0, true}} {
+		t.Run(scenario.name, func(t *testing.T) {
 			dir := t.TempDir()
 			base := filepath.Join(dir, imagebundle.V0Filename)
 			if err := vhdx.Create(base, vhdx.CreateOptions{VirtualDiskSize: 16 * vhdx.MiB}); err != nil {
@@ -45,11 +49,13 @@ func TestInstanceAssetsUseIndependentWritableLeaf(t *testing.T) {
 				return imagebundle.Member{VirtualSize: int64(info.VirtualDiskSize), VirtualDiskID: info.VirtualDiskID.String(), DataWriteGUID: info.DataWriteGUID.String()}, sha256.Sum256(content)
 			}
 			v0, original := member(base)
-			manifest := imagebundle.Manifest{DefaultSlot: slot, V0: v0}
+			manifest := imagebundle.Manifest{DefaultSlot: scenario.slot, V0: v0}
 			parentName := imagebundle.V0Filename
-			if slot == imagebundle.SlotV1 {
+			if scenario.slot == imagebundle.SlotV1 {
 				parentName = imagebundle.V1Filename
-				parent := filepath.Join(dir, parentName)
+			}
+			if scenario.hasV1 {
+				parent := filepath.Join(dir, imagebundle.V1Filename)
 				if _, err := vhdx.CreateDifferencing(base, parent, vhdx.DiffOptions{}); err != nil {
 					t.Fatal(err)
 				}

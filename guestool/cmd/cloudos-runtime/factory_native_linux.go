@@ -8,12 +8,14 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 	"unicode"
 
 	"clouddesktop/guestool/internal/desktop"
+	"clouddesktop/guestool/internal/nativegate"
 	cloudosruntime "clouddesktop/guestool/internal/runtime"
 )
 
@@ -43,7 +45,68 @@ func discoverFactoryNative() (*cloudosruntime.SystemRecord, error) {
 		return nil, err
 	}
 	record := profile.systemRecord()
+	if name, err := readFactoryNativeName(profile.SystemID); err == nil && name != "" {
+		record.Name = name
+	}
 	return &record, nil
+}
+
+func readFactoryNativeName(systemID string) (string, error) {
+	data, err := readRegisteredConfigData(factoryNativeNamePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return decodeFactoryNativeName(data, systemID)
+}
+
+func renameFactoryNative(systemID, name string) (cloudosruntime.SystemRecord, error) {
+	registration, err := selectDesktopRegistration(os.Lstat)
+	if err != nil {
+		return cloudosruntime.SystemRecord{}, err
+	}
+	if registration != factoryNativeConfigPath {
+		return cloudosruntime.SystemRecord{}, errors.New("本机没有出厂桌面登记，不能重命名")
+	}
+	profile, err := readFactoryNativeProfile()
+	if err != nil {
+		return cloudosruntime.SystemRecord{}, err
+	}
+	if profile.SystemID != systemID {
+		return cloudosruntime.SystemRecord{}, errors.New("所选系统与本机出厂桌面登记不符")
+	}
+	data, err := encodeFactoryNativeName(systemID, name)
+	if err != nil {
+		return cloudosruntime.SystemRecord{}, err
+	}
+	dir := filepath.Dir(factoryNativeNamePath)
+	if err := nativegate.CheckDirectory(dir); err != nil {
+		return cloudosruntime.SystemRecord{}, fmt.Errorf("出厂桌面登记目录不可用：%w", err)
+	}
+	temp, err := os.CreateTemp(dir, ".factory-native-name-*.tmp")
+	if err != nil {
+		return cloudosruntime.SystemRecord{}, err
+	}
+	defer os.Remove(temp.Name())
+	if err := errors.Join(temp.Chmod(0600), writeAll(temp, data), temp.Sync(), temp.Close()); err != nil {
+		return cloudosruntime.SystemRecord{}, err
+	}
+	if err := os.Rename(temp.Name(), factoryNativeNamePath); err != nil {
+		return cloudosruntime.SystemRecord{}, err
+	}
+	if err := nativegate.SyncDir(dir); err != nil {
+		return cloudosruntime.SystemRecord{}, err
+	}
+	record := profile.systemRecord()
+	record.Name = name
+	return record, nil
+}
+
+func writeAll(file *os.File, data []byte) error {
+	_, err := file.Write(data)
+	return err
 }
 
 func rejectFactoryCompatibility() error {

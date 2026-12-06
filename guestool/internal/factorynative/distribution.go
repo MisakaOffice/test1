@@ -78,7 +78,14 @@ func distributionManifestHash(manifest imagebundle.Manifest) string {
 }
 
 func validateDistributionManifest(manifest imagebundle.Manifest) error {
-	invalid := errors.New("invalid native distribution manifest")
+	if manifest.V1 != nil && manifest.DefaultSlot != imagebundle.SlotV1 {
+		return errors.New("native distribution requires V1 to be selected when published")
+	}
+	return validateInstanceManifest(manifest)
+}
+
+func validateInstanceManifest(manifest imagebundle.Manifest) error {
+	invalid := errors.New("invalid native image manifest")
 	if !imagerelease.ValidSystemID(manifest.SystemID) {
 		return invalid
 	}
@@ -109,7 +116,7 @@ func validateDistributionManifest(manifest imagebundle.Manifest) error {
 		}
 		return nil
 	}
-	if manifest.Version != imagebundle.Version || manifest.DefaultSlot != imagebundle.SlotV1 || manifest.Release == nil ||
+	if manifest.Version != imagebundle.Version || (manifest.DefaultSlot != imagebundle.SlotV1 && manifest.DefaultSlot != imagebundle.SlotV0) || manifest.Release == nil ||
 		!valid(*child, imagebundle.SlotV1, (base.Offset+base.Size+imagebundle.Alignment-1)&^(imagebundle.Alignment-1)) ||
 		child.VirtualDiskID != base.VirtualDiskID || child.VirtualSize != base.VirtualSize || child.ParentDataGUID != base.DataWriteGUID ||
 		child.DataWriteGUID == base.DataWriteGUID || child.FileWriteGUID == base.FileWriteGUID {

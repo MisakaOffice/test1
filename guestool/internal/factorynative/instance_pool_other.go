@@ -14,8 +14,12 @@ func WithInstancePool(context.Context, bool, *imagebundle.Manifest, func(systemc
 	return errors.ErrUnsupported
 }
 
-func InstanceInventory() (systemcatalog.Snapshot, error) {
+func InstanceInventory(context.Context) (systemcatalog.Snapshot, error) {
 	return systemcatalog.Snapshot{}, errors.ErrUnsupported
+}
+
+func StandaloneInstancePoolAvailable(context.Context) bool {
+	return false
 }
 
 func InstancePoolVolumeCapacity(context.Context) (uint64, uint64, error) {

@@ -16,7 +16,10 @@ func desktopInstalled(_ context.Context, _ string, _ desktop.Request, _ desktop.
 func installedRepository() (string, error)                             { return layerSystemsDir, nil }
 func knownNativeSystems(context.Context) []cloudosruntime.SystemRecord { return nil }
 func discoverFactoryNative() (*cloudosruntime.SystemRecord, error)     { return nil, nil }
-func rejectFactoryCompatibility() error                                { return nil }
+func renameFactoryNative(string, string) (cloudosruntime.SystemRecord, error) {
+	return cloudosruntime.SystemRecord{}, errors.New("请在已登记出厂桌面的 CloudOS 终端重命名系统。")
+}
+func rejectFactoryCompatibility() error { return nil }
 func importToRegisteredStore(ctx context.Context, id, path string) (cloudosruntime.SystemRecord, error) {
 	return cloudosruntime.ImportMediaImage(ctx, id, path, layerSystemsDir)
 }

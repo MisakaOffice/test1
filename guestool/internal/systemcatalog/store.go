@@ -127,8 +127,14 @@ func (catalog Catalog) withControl(write, create bool, action func(*store, *stat
 		openMode = os.O_RDWR
 	}
 	lock, _, err := store.openRegular(lockFile, openMode)
-	if errors.Is(err, os.ErrNotExist) && !write && !create {
-		return store.checkUninitialized(true)
+	if errors.Is(err, os.ErrNotExist) && !create {
+		if err := store.checkUninitialized(true); err != nil {
+			return err
+		}
+		if write {
+			return ErrNotFound
+		}
+		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("open catalog lock: %w", err)

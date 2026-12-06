@@ -17,7 +17,10 @@ import (
 
 func instanceMedia(ctx context.Context, op string, args map[string]json.RawMessage) (any, error) {
 	if op == "pool-inventory" && len(args) == 0 {
-		return factorynative.InstanceInventory()
+		return factorynative.InstanceInventory(ctx)
+	}
+	if op == "pool-recover" {
+		return recoverInstancePool(ctx, args, factorynative.WithInstancePool)
 	}
 	var result any
 	if op == "pool-list" && len(args) == 0 || op == "pool-delete" && len(args) == 1 || op == "pool-rename" && len(args) == 2 {

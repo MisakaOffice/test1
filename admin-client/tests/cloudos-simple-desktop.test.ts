@@ -1,4 +1,4 @@
-import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import CloudOSBootApp from "../src/cloudos/CloudOSBootApp.vue";
 import SimpleDesktop from "../src/cloudos/SimpleDesktop.vue";
@@ -53,6 +53,37 @@ function mountBoot(runtime: CloudOSRuntimeApi, attachTo?: HTMLElement) {
   return mount(CloudOSBootApp, { attachTo });
 }
 
+type PanelSection = "info" | "boot" | "snapshots" | "images";
+type DesktopVm = {
+  panelOpen: boolean;
+  dialogSection: PanelSection;
+  updateModeOpen: boolean;
+  mergeOpen: boolean;
+  openPanel: (card: { value: string; name: string; osType: string; imported: boolean }, section: PanelSection) => void;
+};
+
+function desktopVm(wrapper: VueWrapper): DesktopVm {
+  return wrapper.findComponent(SimpleDesktop).vm as unknown as DesktopVm;
+}
+
+async function openPanel(wrapper: VueWrapper, section: PanelSection, systemId = office.id): Promise<void> {
+  desktopVm(wrapper).openPanel({ value: systemId, name: "", osType: "", imported: false }, section);
+  await flushPromises();
+}
+
+async function openDialog(wrapper: VueWrapper, dialog: "updateMode" | "merge"): Promise<void> {
+  desktopVm(wrapper)[dialog === "updateMode" ? "updateModeOpen" : "mergeOpen"] = true;
+  await flushPromises();
+}
+
+function cardStart(wrapper: VueWrapper, systemId = office.id) {
+  return wrapper.get<HTMLButtonElement>(`button[data-system-start='${systemId}']`);
+}
+
+function updateModeOk(wrapper: VueWrapper) {
+  return wrapper.get<HTMLButtonElement>(".ant-modal-footer .ant-btn-primary");
+}
+
 function deferred<Result>() {
   let resolve!: (result: Result) => void;
   const promise = new Promise<Result>((complete) => { resolve = complete; });
@@ -75,7 +106,7 @@ describe("CloudOS simple desktop boot app", () => {
       if (op === "status") return {ok: true, data: {environment: "installed", capabilities: ["pool-inventory", "systems-list", "pool-add"]}};
       if (op === "pool-delete") imported = false;
       return {ok: true, data: {schemaVersion: 1, defaultInstanceId: "", systems: imported
-        ? [{instanceId, name: "考试系统", osType: "windows", version: "V0", bootable: false, canDelete: true, bootReason: "未配置", deleteReason: ""}] : []}};
+        ? [{instanceId, name: "考试系统", osType: "windows", version: "V1 r3", defaultSlot: "V0", bootable: false, canDelete: true, bootReason: "未配置", deleteReason: ""}] : []}};
     });
     vi.stubGlobal("cloudosMaintenance", {request});
     const wrapper = mount(CloudOSBootApp);
@@ -85,6 +116,7 @@ describe("CloudOS simple desktop boot app", () => {
     expect(selector.text()).toContain("考试系统");
     await selector.setValue(`pool:${instanceId}`);
     expect(wrapper.get("#desktop-title").text()).toBe("考试系统");
+    expect(wrapper.text()).toContain("V1 r3 · 包内默认：V0");
     expect(wrapper.get('[data-action="start"]').attributes("disabled")).toBeDefined();
     expect(wrapper.text()).toContain("未配置独立原生引导");
     expect(runtime.desktopStatus).toHaveBeenCalledTimes(1);
@@ -93,50 +125,126 @@ describe("CloudOS simple desktop boot app", () => {
     await flushPromises();
     expect(runtime.desktopStatus).toHaveBeenLastCalledWith(office.id);
     await selector.setValue(`pool:${instanceId}`);
-    await wrapper.findAll("button").find(button => button.text() === "管理此系统")!.trigger("click");
     await flushPromises();
-    expect(wrapper.get<HTMLSelectElement>('[aria-label="选择要管理的系统"]').element.value).toBe(instanceId);
-    const deleteButton = wrapper.get('[data-action="delete-instance"]');
-    expect(deleteButton.attributes("disabled")).toBeDefined();
-    await wrapper.get('input[type="checkbox"]').setValue(true);
-    await deleteButton.trigger("click");
-    await flushPromises();
-    expect(request).toHaveBeenCalledWith("pool-delete", {instanceId});
-    await wrapper.findAll("button").find(button => button.text() === "返回")!.trigger("click");
-    await flushPromises();
-    expect(wrapper.get("#desktop-title").text()).toBe(office.name);
-    expect(wrapper.text()).not.toContain("考试系统");
+    expect(wrapper.find(".maintenance-instances-link").exists()).toBe(false);
+    expect(wrapper.findAll("button").some(button => button.text() === "管理此系统")).toBe(false);
+    expect(wrapper.find('[data-action="delete-system"]').exists()).toBe(false);
+    expect(request).not.toHaveBeenCalledWith("pool-delete", expect.anything());
   });
-  it("lists the actual startup systems in management and returns to the chosen desktop without booting it", async () => {
+  it("switches between startup systems from the home grid without booting them", async () => {
     const runtime = makeRuntime([office, { ...office, id: "lab", name: "实验桌面" }]);
     vi.stubGlobal("cloudos", runtime);
     vi.stubGlobal("cloudosMaintenance", {request: async (op: string) => ({ok: true, data: op === "status"
       ? {environment: "installed", capabilities: ["systems-list"]} : {schemaVersion: 1, defaultInstanceId: "", systems: []}})});
     const wrapper = mount(CloudOSBootApp);
     await flushPromises();
-    await wrapper.get(".maintenance-instances-link").trigger("click");
-    await flushPromises();
+    expect(wrapper.find(".maintenance-instances-link").exists()).toBe(false);
     expect(wrapper.text()).toContain(office.name);
-    await wrapper.get('[data-system-id="lab"]').trigger("click");
+    await wrapper.get('[aria-label="选择系统"]').setValue("lab");
     await flushPromises();
     expect(wrapper.get("#desktop-title").text()).toBe("实验桌面");
     expect(runtime.desktopStatus).toHaveBeenLastCalledWith("lab");
     expect(runtime.desktopStart).not.toHaveBeenCalled();
   });
-  it("shows local confirmation without auth for the default slot switch", async () => {
+  it("renames and deletes an imported instance from the info dialog", async () => {
+    const runtime = makeRuntime([office]);
+    const instanceId = "b".repeat(32);
+    vi.stubGlobal("cloudos", runtime);
+    let name = "考试系统";
+    let imported = true;
+    const request = vi.fn(async (op: string, args?: Record<string, unknown>) => {
+      if (op === "status") return {ok: true, data: {environment: "installed", capabilities: ["pool-inventory", "pool-rename", "pool-delete"]}};
+      if (op === "pool-rename") name = String(args?.name);
+      if (op === "pool-delete") imported = false;
+      return {ok: true, data: {schemaVersion: 1, defaultInstanceId: "", systems: imported
+        ? [{instanceId, name, osType: "windows", version: "V1 r3", bootable: false, canDelete: true, bootReason: "未配置", deleteReason: ""}] : []}};
+    });
+    vi.stubGlobal("cloudosMaintenance", {request});
+    const wrapper = mount(CloudOSBootApp);
+    await flushPromises();
+    await wrapper.get('[aria-label="选择系统"]').setValue(`pool:${instanceId}`);
+    await flushPromises();
+    const rename = wrapper.get('[data-action="rename-system"]');
+    expect(rename.attributes("disabled")).toBeDefined();
+    await wrapper.get('[data-field="instance-name"]').setValue("期末考试");
+    expect(rename.attributes("disabled")).toBeUndefined();
+    await rename.trigger("click");
+    await flushPromises();
+    expect(request).toHaveBeenCalledWith("pool-rename", {instanceId, name: "期末考试"});
+    expect(wrapper.get("#desktop-title").text()).toBe("期末考试");
+    expect(wrapper.text()).toContain("名称已更新为 期末考试");
+    const remove = wrapper.get('[data-action="delete-system"]');
+    expect(remove.attributes("disabled")).toBeDefined();
+    await wrapper.get('.instance-danger input[type="checkbox"]').setValue(true);
+    await remove.trigger("click");
+    await flushPromises();
+    expect(request).toHaveBeenCalledWith("pool-delete", {instanceId});
+    expect(wrapper.text()).toContain("已删除系统 期末考试");
+    expect(wrapper.text()).not.toContain("期末考试。新导入");
+    expect(wrapper.find('[data-action="delete-system"]').exists()).toBe(false);
+    expect(runtime.desktopStart).not.toHaveBeenCalled();
+  });
+  it("renames the registered main system from the info dialog without offering delete", async () => {
+    const runtime = makeRuntime([office, { ...office, id: "lab", name: "实验桌面" }]);
+    vi.stubGlobal("cloudos", runtime);
+    const request = vi.fn(async (op: string, args?: Record<string, unknown>) => {
+      if (op === "status") return {ok: true, data: {environment: "installed", capabilities: ["factory-rename"]}};
+      if (op === "factory-rename") return {ok: true, data: {id: args?.systemId, name: args?.name, osType: "windows", bootMode: "UEFI", materializationMode: "factory-native"}};
+      return {ok: false, message: "unexpected"};
+    });
+    vi.stubGlobal("cloudosMaintenance", {request});
+    const wrapper = mount(CloudOSBootApp);
+    await flushPromises();
+    const selector = wrapper.get('[aria-label="选择系统"]');
+    await selector.setValue("lab");
+    await flushPromises();
+    await selector.setValue(office.id);
+    await flushPromises();
+    const desktopWrapper = wrapper.findComponent(SimpleDesktop);
+    (desktopWrapper.vm as unknown as { dialogSection: string }).dialogSection = "info";
+    await flushPromises();
+    expect(wrapper.find('[data-action="delete-system"]').exists()).toBe(false);
+    const rename = wrapper.get('[data-action="rename-system"]');
+    expect(rename.attributes("disabled")).toBeDefined();
+    await wrapper.get('[data-field="instance-name"]').setValue("教学 Windows");
+    await rename.trigger("click");
+    await flushPromises();
+    expect(request).toHaveBeenCalledWith("factory-rename", {systemId: office.id, name: "教学 Windows"});
+    expect(wrapper.get("#desktop-title").text()).toContain("教学 Windows");
+    expect(wrapper.get('[aria-label="系统选单"]').text()).toContain("教学 Windows");
+    expect(runtime.desktopStart).not.toHaveBeenCalled();
+  });
+  it("describes the fixed image baseline and the update-mode entry for an image-managed system", async () => {
     const runtime = makeRuntime();
     runtime.desktopStatus.mockResolvedValue(status(office.id, { canSnapshot: false, imageUpdates: { version: "V0", draft: false, previous: "V1", debugNoGrant: true } }));
     const wrapper = mountBoot(runtime);
     await flushPromises();
-    await wrapper.get("[data-action='image-settings']").trigger("click");
-    expect(wrapper.text()).toContain("请在本机确认");
+    await openPanel(wrapper, "boot");
+    expect(wrapper.text()).toContain("还原至：V0");
+    expect(wrapper.text()).toContain("进入映像更新模式");
+    const keep = wrapper.get<HTMLButtonElement>("[data-action='mode-keep']");
+    const restore = wrapper.get<HTMLButtonElement>("[data-action='mode-restore']");
+    expect(restore.attributes("aria-pressed")).toBe("true");
+    expect(keep.element.disabled).toBe(false);
+    await restore.trigger("click");
+    await flushPromises();
+    expect(desktopVm(wrapper).mergeOpen).toBe(false);
+    expect(wrapper.text()).toContain("还原：每次启动前将 C: 恢复到默认基线 V0 · 出厂母版");
+    expect(wrapper.text()).not.toContain("不支持切换为「不还原」");
+    await keep.trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("进入后将基于当前基线创建更新草稿并启动 Windows");
+    expect(updateModeOk(wrapper).element.disabled).toBe(false);
+    (desktopVm(wrapper)).updateModeOpen = false;
+    await flushPromises();
     expect(wrapper.text()).not.toContain("调试版");
     expect(wrapper.text()).not.toContain("cloudos-image-authorize");
-    expect(wrapper.text()).toContain("更新映像");
-    expect(wrapper.get("[data-action='image-rollback']").text()).toBe("切换到 V1");
+    await openDialog(wrapper, "updateMode");
+    expect(wrapper.text()).toContain("基于当前基线创建更新草稿");
+    expect(updateModeOk(wrapper).element.disabled).toBe(false);
   });
 
-  it.each(["update", "resume", "publish", "discard", "rollback"] as const)("uses the scoped authorization policy and failure guidance for %s", async (operation) => {
+  it.each(["update", "resume", "publish", "discard"] as const)("uses the scoped authorization policy and failure guidance for %s", async (operation) => {
     const runtime = makeRuntime();
     const draft = operation !== "update";
     const imageUpdates = { version: "V1", previous: "V0", draft, updateWorkflowNoGrant: true } as const;
@@ -144,23 +252,20 @@ describe("CloudOS simple desktop boot app", () => {
     runtime.desktopImage.mockResolvedValue({ ok: false, errorCode: "image-operation-unavailable", message: "本机检测到磁盘状态已变化" });
     const wrapper = mountBoot(runtime);
     await flushPromises();
-    await wrapper.get("[data-action='image-settings']").trigger("click");
 
-    const images = wrapper.get("#desktop-images");
-    const guidance = images.get("#image-authorization");
-    expect(guidance.text()).toContain("无需一次性授权");
-    expect(guidance.text()).not.toMatch(/root|2 分钟/);
-    const rows = images.findAll(".image-actions li");
-    const rollbackRow = rows.find((row) => row.find("[data-action='image-rollback']").exists());
-    expect(rollbackRow?.text()).toMatch(/root.*2 分钟/s);
-    expect(rows.filter((row) => /root|2 分钟/.test(row.text()))).toHaveLength(1);
-    expect(images.findAll(".image-actions code").map((node) => node.text())).toEqual(["cloudos-image-authorize office rollback"]);
-    await images.get(`[data-action='image-${operation}']`).trigger("click");
+    if (operation === "update" || operation === "resume") {
+      await openDialog(wrapper, "updateMode");
+      expect(wrapper.text()).toContain(operation === "resume" ? "继续现有的更新草稿" : "基于当前基线创建更新草稿");
+      await updateModeOk(wrapper).trigger("click");
+    } else {
+      await openDialog(wrapper, "merge");
+      await wrapper.get(`[data-action='merge-${operation === "publish" ? "confirm" : "discard"}']`).trigger("click");
+    }
     await flushPromises();
     expect(runtime.desktopImage.mock.calls).toEqual([[office.id, operation]]);
     const alert = wrapper.get("[role='alert']").text();
     expect(alert).toContain("本机检测到磁盘状态已变化 请重新检查映像状态");
-    expect(alert.includes("请确认本地授权仍有效")).toBe(operation === "rollback");
+    expect(alert).not.toContain("请确认本地授权仍有效");
   });
 
   it("omits the root-terminal prompt when the only available actions are grant-free", async () => {
@@ -169,8 +274,9 @@ describe("CloudOS simple desktop boot app", () => {
       imageUpdates: { version: "V0", draft: false, previous: "", updateWorkflowNoGrant: true } }));
     const wrapper = mountBoot(runtime);
     await flushPromises();
-    await wrapper.get("[data-action='image-settings']").trigger("click");
-    expect(wrapper.text()).toContain("无需一次性授权");
+    await openPanel(wrapper, "boot");
+    await openDialog(wrapper, "updateMode");
+    expect(wrapper.text()).toContain("基于当前基线创建更新草稿");
     expect(wrapper.text()).not.toMatch(/cloudos-image-authorize|root 终端|切换默认启动仍需授权/);
   });
   it("starts the published version in one click even with a draft and an old keep mode", async () => {
@@ -182,7 +288,6 @@ describe("CloudOS simple desktop boot app", () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain("还原至：V0");
-    expect(wrapper.find("[data-action='mode-keep']").exists()).toBe(false);
     expect(wrapper.find("[data-action='snapshots']").exists()).toBe(false);
     await wrapper.get("[data-action='start']").trigger("click");
     await flushPromises();
@@ -192,26 +297,62 @@ describe("CloudOS simple desktop boot app", () => {
     expect(wrapper.text()).toContain("已提交启动请求");
   });
 
-  it("keeps V1 selectable while ordinary startup uses V0", async () => {
+  it("offers 还原/不还原 mode buttons for an image-managed draft and routes 还原 through the merge dialog", async () => {
     const runtime = makeRuntime();
-    const current = status(office.id, { canSnapshot: false, imageUpdates: { version: "V0", draft: false, previous: "V1" } });
-    runtime.desktopStatus.mockResolvedValue(current);
-    runtime.desktopImage.mockResolvedValue({ ...current, imageUpdates: { version: "V1", draft: false, previous: "V0" } });
+    const draft = status(office.id, { canSnapshot: false, imageUpdates: { version: "V1", draft: true, previous: "V0", debugNoGrant: true, publishedRevision: 3, publishedReleaseId: "a".repeat(64) } });
+    runtime.desktopStatus.mockResolvedValue(draft);
+    runtime.desktopImage.mockResolvedValue({ ...draft, imageUpdates: { ...draft.imageUpdates!, draft: false } });
     const wrapper = mountBoot(runtime);
     await flushPromises();
-    await wrapper.get("[data-action='image-settings']").trigger("click");
-    const images = wrapper.get("#desktop-images");
-    expect(images.text()).toMatch(/V0.*默认启动.*V1/s);
-    expect(images.text()).toContain("从 V1");
-    expect(images.get("[data-action='image-rollback']").text()).toBe("切换到 V1");
-    await images.get("[data-action='image-rollback']").trigger("click");
+
+    await openPanel(wrapper, "boot");
+    const keep = wrapper.get<HTMLButtonElement>("[data-action='mode-keep']");
+    const restore = wrapper.get<HTMLButtonElement>("[data-action='mode-restore']");
+    expect(keep.attributes("aria-pressed")).toBe("true");
+    expect(restore.element.disabled).toBe(false);
+    await keep.trigger("click");
     await flushPromises();
-    expect(wrapper.text()).toContain("还原至：V1");
-    expect(images.get("[data-action='image-rollback']").text()).toBe("切换到 V0");
-    expect(runtime.desktopImage).toHaveBeenCalledWith(office.id, "rollback");
-    expect(runtime.desktopStart).not.toHaveBeenCalled();
+    expect(desktopVm(wrapper).updateModeOpen).toBe(false);
+    expect(wrapper.text()).toContain("不还原（映像更新模式）：下次启动保留 C: 的更改");
+    await restore.trigger("click");
+    await flushPromises();
+    expect(wrapper.text()).toContain("合并前");
+    expect(wrapper.text()).toContain("V1 r3（当前默认启动）");
+    await wrapper.get("[data-action='merge-discard']").trigger("click");
+    await flushPromises();
+    expect(runtime.desktopImage.mock.calls).toEqual([[office.id, "discard"]]);
   });
 
+  it("lets the boot dialog switch the default baseline between V0 and V1 and lists both slots under 还原基线", async () => {
+    const runtime = makeRuntime();
+    const published = status(office.id, { canSnapshot: false, imageUpdates: { version: "V1", draft: false, previous: "V0", debugNoGrant: true, publishedRevision: 3, publishedReleaseId: "a".repeat(64) } });
+    runtime.desktopStatus.mockResolvedValue(published);
+    runtime.desktopImage.mockResolvedValue({ ...published, imageUpdates: { ...published.imageUpdates!, version: "V0", previous: "V1" } });
+    const wrapper = mountBoot(runtime);
+    await flushPromises();
+
+    await openPanel(wrapper, "boot");
+    expect(wrapper.text()).toContain("默认启动基线");
+    expect(wrapper.text()).toContain("V1 r3 · 最新已发布更新");
+    expect(wrapper.get("[data-action='mode-restore']").attributes("aria-pressed")).toBe("true");
+    const switchButton = wrapper.get<HTMLButtonElement>("[data-action='image-switch-slot']");
+    expect(switchButton.element.disabled).toBe(true);
+    await wrapper.get("[data-image-slot='V0'] input").setValue(true);
+    expect(switchButton.element.disabled).toBe(false);
+    expect(switchButton.text()).toContain("切换默认启动到 V0");
+    await switchButton.trigger("click");
+    await flushPromises();
+    expect(runtime.desktopImage.mock.calls).toEqual([[office.id, "rollback"]]);
+    expect(wrapper.text()).toContain("切换默认启动已完成。默认启动：V0。");
+    expect(wrapper.text()).toContain("还原至：V0");
+
+    await openPanel(wrapper, "snapshots");
+    const points = wrapper.get("[aria-label='已发布还原点']");
+    expect(points.text()).toContain("V0 · 出厂母版");
+    expect(points.text()).toContain("V1 r3 · 最新已发布更新");
+    expect(points.text()).toContain("不可变");
+    expect(wrapper.text()).toContain("两槽基线");
+  });
   it("offers only applicable image actions and refreshes them after publishing", async () => {
     const runtime = makeRuntime();
     const initial = status(office.id, { canSnapshot: false, imageUpdates: { version: "V0", draft: false, previous: "" } });
@@ -221,31 +362,37 @@ describe("CloudOS simple desktop boot app", () => {
       .mockResolvedValueOnce({ ...initial, imageUpdates: { version: "V1", draft: false, previous: "V0" } });
     const wrapper = mountBoot(runtime);
     await flushPromises();
-    await wrapper.get("[data-action='image-settings']").trigger("click");
 
-    expect(wrapper.text()).toContain("cloudos-image-authorize office update");
-    expect(wrapper.text()).toMatch(/root.*2 分钟/s);
     expect(wrapper.find("input[type='password']").exists()).toBe(false);
-    for (const action of ["resume", "publish", "discard", "rollback"]) {
-      expect(wrapper.find(`[data-action='image-${action}']`).exists()).toBe(false);
-    }
-    await wrapper.get("[data-action='image-update']").trigger("click");
+    await openDialog(wrapper, "merge");
+    expect(wrapper.text()).toContain("没有待合并的更改，请先进入映像更新模式");
+    expect(wrapper.get<HTMLButtonElement>("[data-action='merge-confirm']").element.disabled).toBe(true);
+    expect(wrapper.find("[data-action='merge-discard']").exists()).toBe(false);
+    await wrapper.get("[data-action='merge-cancel']").trigger("click");
+    await openDialog(wrapper, "updateMode");
+    expect(wrapper.text()).toContain("基于当前基线创建更新草稿");
+    await updateModeOk(wrapper).trigger("click");
     await flushPromises();
     expect(wrapper.get("[role='alert']").text()).toMatch(/授权已过期.*重新检查/);
     expect(wrapper.get("[role='alert']").text()).toContain("请确认本地授权仍有效");
     await wrapper.get("[data-action='retry']").trigger("click");
     await flushPromises();
 
-    for (const action of ["resume", "publish", "discard"]) {
-      expect(wrapper.find(`[data-action='image-${action}']`).exists()).toBe(true);
-    }
-    expect(wrapper.find("[data-action='image-update']").exists()).toBe(false);
-    await wrapper.get("[data-action='image-publish']").trigger("click");
+    await openDialog(wrapper, "updateMode");
+    expect(wrapper.text()).toContain("继续现有的更新草稿");
+    await wrapper.get(".ant-modal-footer .ant-btn-default").trigger("click");
+    await openDialog(wrapper, "merge");
+    expect(wrapper.get<HTMLButtonElement>("[data-action='merge-discard']").element.disabled).toBe(false);
+    const publish = wrapper.get<HTMLButtonElement>("[data-action='merge-confirm']");
+    expect(publish.element.disabled).toBe(false);
+    await publish.trigger("click");
     await flushPromises();
     expect(runtime.desktopImage.mock.calls).toEqual([[office.id, "update"], [office.id, "publish"]]);
+    expect(wrapper.get("[role='status']").text()).toContain("默认启动：V1");
+    await openPanel(wrapper, "boot");
     expect(wrapper.text()).toContain("还原至：V1");
-    expect(wrapper.get("[data-action='image-rollback']").text()).toContain("V0");
-    expect(wrapper.find("[data-action='image-publish']").exists()).toBe(false);
+    await openDialog(wrapper, "merge");
+    expect(wrapper.get<HTMLButtonElement>("[data-action='merge-confirm']").element.disabled).toBe(true);
   });
 
   it("shows an immutable factory restore point without offering snapshot creation or manual rollback", async () => {
@@ -259,20 +406,22 @@ describe("CloudOS simple desktop boot app", () => {
     runtime.desktopStart.mockResolvedValueOnce(restored);
     const wrapper = mountBoot(runtime);
     await flushPromises();
+    await openPanel(wrapper, "boot", factory.id);
 
     expect(wrapper.get("h1").text()).toBe(factory.name);
     expect(wrapper.get<HTMLButtonElement>("[data-action='start']").element.disabled).toBe(false);
     const restore = wrapper.get<HTMLButtonElement>("[data-action='mode-restore']");
     expect(restore.element.disabled).toBe(false);
     await restore.trigger("click");
-    expect(wrapper.text()).toMatch(/出厂基线.*不可变/);
-    expect(wrapper.find("[data-action='create-snapshot']").exists()).toBe(false);
-    expect(wrapper.find("[data-action='rollback']").exists()).toBe(false);
-    await wrapper.get("input[type='radio']").setValue();
-    await wrapper.get("[data-action='set-baseline']").trigger("click");
     await flushPromises();
     expect(runtime.desktopMode).toHaveBeenCalledWith(factory.id, "restore", "factory-baseline");
     expect(restore.attributes("aria-pressed")).toBe("true");
+    await openPanel(wrapper, "snapshots", factory.id);
+    expect(wrapper.text()).toMatch(/出厂基线.*不可变/);
+    expect(wrapper.find("[data-action='create-snapshot']").exists()).toBe(false);
+    expect(wrapper.find("[data-action='rollback']").exists()).toBe(false);
+    expect(wrapper.get<HTMLButtonElement>("[data-action='set-baseline']").element.disabled).toBe(true);
+    await openPanel(wrapper, "boot", factory.id);
     await wrapper.get("[data-action='start']").trigger("click");
     await flushPromises();
     expect(runtime.desktopStart.mock.calls[0][0]).toBe(factory.id);
@@ -315,8 +464,10 @@ describe("CloudOS simple desktop boot app", () => {
     await flushPromises();
 
     expect(wrapper.findComponent(SimpleDesktop).exists()).toBe(true);
+    expect(wrapper.get("h1").text()).toBe("启动桌面");
+    expect(cardStart(wrapper).text()).toBe("启动");
+    await openPanel(wrapper, "boot");
     expect(wrapper.get("h1").text()).toBe(office.name);
-    expect(wrapper.find("select").exists()).toBe(false);
     expect(wrapper.text()).not.toMatch(/VMware Virtual Disk|目标磁盘|添加镜像|管理员登录|单盘原生桌面/);
     expect(runtime.desktopStatus.mock.calls).toEqual([[office.id]]);
 
@@ -420,8 +571,9 @@ describe("CloudOS simple desktop boot app", () => {
     runtime.desktopStart.mockResolvedValueOnce(current);
     const wrapper = mountBoot(runtime);
     await flushPromises();
+    await openPanel(wrapper, "boot");
 
-    const start = wrapper.get<HTMLButtonElement>("button[data-action='start']");
+    const start = cardStart(wrapper);
     const manager = wrapper.get("button[data-action='snapshots']");
     expect(start.element.disabled).toBe(false);
     expect(wrapper.text()).toMatch(/快照.*不影响.*启动/);
@@ -438,9 +590,9 @@ describe("CloudOS simple desktop boot app", () => {
     expect(wrapper.get<HTMLButtonElement>("button[data-action='create-snapshot']").element.disabled).toBe(true);
     expect(start.element.disabled).toBe(false);
 
-    await manager.trigger("click");
+    await openPanel(wrapper, "boot");
     expect(wrapper.text()).not.toContain(reason);
-    await start.trigger("click");
+    await wrapper.get("button[data-action='start']").trigger("click");
     await flushPromises();
     expect(runtime.desktopStart.mock.calls).toEqual([[office.id]]);
     expect(wrapper.text()).not.toContain(reason);
@@ -486,7 +638,8 @@ describe("CloudOS simple desktop boot app", () => {
       .mockResolvedValueOnce(status(office.id, { snapshots: [snapshot] }));
     const wrapper = mountBoot(runtime);
     await flushPromises();
-    const start = wrapper.get<HTMLButtonElement>("button[data-action='start']");
+    await openPanel(wrapper, "boot");
+    const start = cardStart(wrapper);
     const restore = wrapper.get<HTMLButtonElement>("button[data-action='mode-restore']");
     expect(wrapper.find("button[data-action='retry']").exists()).toBe(true);
     expect(start.element.disabled).toBe(false);
@@ -513,11 +666,12 @@ describe("CloudOS simple desktop boot app", () => {
     await flushPromises();
     expect(start.element.disabled).toBe(false);
     expect(selection.element.checked).toBe(true);
-    expect(restore.element.disabled).toBe(false);
     expect(baseline.element.disabled).toBe(false);
     expect(rollback.element.disabled).toBe(false);
     expect(wrapper.find("#snapshot-availability").exists()).toBe(false);
     expect(wrapper.find("button[data-action='retry']").exists()).toBe(false);
+    await openPanel(wrapper, "boot");
+    expect(wrapper.get<HTMLButtonElement>("button[data-action='mode-restore']").element.disabled).toBe(false);
     expect(runtime.desktopStatus.mock.calls).toEqual([[office.id], [office.id], [office.id]]);
     for (const action of [runtime.desktopMode, runtime.desktopCreate, runtime.desktopRollback, runtime.desktopStart, runtime.reboot, runtime.shutdown]) {
       expect(action).not.toHaveBeenCalled();
@@ -535,7 +689,7 @@ describe("CloudOS simple desktop boot app", () => {
     await wrapper.get("button[data-action='snapshots']").trigger("click");
     await wrapper.get(`input[value='${firstSnapshot.id}']`).setValue(true);
     const rollback = wrapper.get<HTMLButtonElement>("button[data-action='rollback']");
-    const start = wrapper.get<HTMLButtonElement>("button[data-action='start']");
+    const start = cardStart(wrapper);
     await rollback.trigger("click");
     await flushPromises();
 
@@ -568,7 +722,7 @@ describe("CloudOS simple desktop boot app", () => {
 
     expect(wrapper.get("[role='alert']").text()).toBe(reason);
     expect(wrapper.text().split(reason)).toHaveLength(2);
-    expect(wrapper.get<HTMLButtonElement>("button[data-action='start']").element.disabled).toBe(true);
+    expect(cardStart(wrapper).element.disabled).toBe(true);
   });
 
   it("blocks restore-mode boot until the user explicitly switches to keep or the disk passes recheck", async () => {
@@ -581,13 +735,14 @@ describe("CloudOS simple desktop boot app", () => {
     runtime.desktopMode.mockResolvedValueOnce({ ...current, mode: "keep", ready: true });
     const wrapper = mountBoot(runtime);
     await flushPromises();
-    const start = wrapper.get<HTMLButtonElement>("button[data-action='start']");
+    const start = cardStart(wrapper);
     expect(start.element.disabled).toBe(true);
     await wrapper.get("button[data-action='snapshots']").trigger("click");
     await wrapper.get(`input[value='${secondSnapshot.id}']`).setValue(true);
     expect(wrapper.get<HTMLButtonElement>("button[data-action='set-baseline']").element.disabled).toBe(true);
     expect(wrapper.get<HTMLButtonElement>("button[data-action='rollback']").element.disabled).toBe(true);
 
+    await openPanel(wrapper, "boot");
     await wrapper.get("button[data-action='mode-keep']").trigger("click");
     await flushPromises();
     expect(runtime.desktopMode.mock.calls).toEqual([[office.id, "keep"]]);
@@ -605,9 +760,9 @@ describe("CloudOS simple desktop boot app", () => {
       .mockResolvedValueOnce(status(office.id, { mode: "keep", baseline: secondSnapshot.id, snapshots }));
     const wrapper = mountBoot(runtime);
     await flushPromises();
+    await openPanel(wrapper, "boot");
 
     const restore = wrapper.get("button[data-action='mode-restore']");
-    const keep = wrapper.get("button[data-action='mode-keep']");
     expect(restore.attributes("aria-pressed")).toBe("true");
     expect(runtime.desktopMode).not.toHaveBeenCalled();
     await wrapper.get("button[data-action='snapshots']").trigger("click");
@@ -620,10 +775,13 @@ describe("CloudOS simple desktop boot app", () => {
     expect(runtime.desktopMode.mock.calls).toEqual([[office.id, "restore", secondSnapshot.id]]);
     expect(wrapper.get(`[data-baseline='true']`).text()).toContain(secondSnapshot.name);
 
+    await openPanel(wrapper, "boot");
+    const keep = wrapper.get("button[data-action='mode-keep']");
     await keep.trigger("click");
     await flushPromises();
     expect(runtime.desktopMode.mock.calls).toEqual([[office.id, "restore", secondSnapshot.id], [office.id, "keep"]]);
     expect(keep.attributes("aria-pressed")).toBe("true");
+    await openPanel(wrapper, "snapshots");
     expect(wrapper.get(`[data-baseline='true']`).text()).toContain(secondSnapshot.name);
     expect(runtime.desktopStatus.mock.calls).toEqual([[office.id]]);
     expect(runtime.desktopStart).not.toHaveBeenCalled();
@@ -638,6 +796,7 @@ describe("CloudOS simple desktop boot app", () => {
     runtime.desktopMode.mockReturnValueOnce(saved.promise);
     const wrapper = mountBoot(runtime);
     await flushPromises();
+    await openPanel(wrapper, "boot");
 
     const restore = wrapper.get("button[data-action='mode-restore']");
     const keep = wrapper.get("button[data-action='mode-keep']");
@@ -664,7 +823,8 @@ describe("CloudOS simple desktop boot app", () => {
     expect(keep.attributes("aria-pressed")).toBe("true");
     saved.resolve({ ...created, mode: "restore", baseline: firstSnapshot.id });
     await flushPromises();
-    expect(restore.attributes("aria-pressed")).toBe("true");
+    await openPanel(wrapper, "boot");
+    expect(wrapper.get("button[data-action='mode-restore']").attributes("aria-pressed")).toBe("true");
     expect(runtime.desktopStatus.mock.calls).toEqual([[office.id]]);
   });
 
@@ -848,14 +1008,16 @@ describe("CloudOS simple desktop boot app", () => {
     expect(wrapper.text()).toContain(pendingRollbackReason);
     expect(wrapper.text()).toMatch(/只恢复 C:.*更改将丢失.*个人数据盘不受影响/);
     expect(wrapper.get<HTMLButtonElement>("button[data-action='create-snapshot']").element.disabled).toBe(true);
-    const start = wrapper.get<HTMLButtonElement>("button[data-action='start']");
+    const start = cardStart(wrapper);
     expect(start.element.disabled).toBe(true);
 
-    const rollback = wrapper.get<HTMLButtonElement>("button[data-action='rollback']");
     await wrapper.get(`input[value='${secondSnapshot.id}']`).setValue(true);
-    expect(rollback.element.disabled).toBe(true);
+    expect(wrapper.get<HTMLButtonElement>("button[data-action='rollback']").element.disabled).toBe(true);
     expect(wrapper.get<HTMLButtonElement>("button[data-action='set-baseline']").element.disabled).toBe(true);
+    await openPanel(wrapper, "boot");
     expect(wrapper.get<HTMLButtonElement>("button[data-action='mode-keep']").element.disabled).toBe(true);
+    await openPanel(wrapper, "snapshots");
+    const rollback = wrapper.get<HTMLButtonElement>("button[data-action='rollback']");
     await wrapper.get(`input[value='${firstSnapshot.id}']`).setValue(true);
     expect(rollback.element.disabled).toBe(false);
     await rollback.trigger("click");
@@ -871,6 +1033,7 @@ describe("CloudOS simple desktop boot app", () => {
     expect(rendererConfirm).not.toHaveBeenCalled();
     expect(wrapper.text()).not.toContain(pendingRollbackReason);
     expect(wrapper.get("[data-baseline='true']").text()).toContain(firstSnapshot.name);
+    await openPanel(wrapper, "boot");
     expect(wrapper.get("button[data-action='mode-keep']").attributes("aria-pressed")).toBe("true");
     expect(start.element.disabled).toBe(false);
     expect(runtime.desktopCreate).not.toHaveBeenCalled();
@@ -1049,7 +1212,7 @@ describe("CloudOS simple desktop boot app", () => {
     const pane = wrapper.get("#desktop-snapshots");
     await pane.get(`input[value='${firstSnapshot.id}']`).setValue(true);
     const rollback = pane.get<HTMLButtonElement>("button[data-action='rollback']");
-    const start = wrapper.get<HTMLButtonElement>("button[data-action='start']");
+    const start = cardStart(wrapper);
     await rollback.trigger("click");
     expect(pane.get("[role='status']").text()).toMatch(/回滚.*「初始快照」.*确认/);
     expect(rollback.element.disabled).toBe(true);

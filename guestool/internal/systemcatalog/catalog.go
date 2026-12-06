@@ -51,26 +51,28 @@ type Artifact struct {
 }
 
 type Enrollment struct {
-	StagingID  string
-	Name       string
-	OSType     string
-	Version    string
-	LineageID  string
-	V1Revision uint64
-	Artifacts  []Artifact
-	DependsOn  []string
+	DefaultSlot string
+	StagingID   string
+	Name        string
+	OSType      string
+	Version     string
+	LineageID   string
+	V1Revision  uint64
+	Artifacts   []Artifact
+	DependsOn   []string
 }
 
 type Instance struct {
-	InstanceID string     `json:"instanceId"`
-	Name       string     `json:"name"`
-	OSType     string     `json:"osType"`
-	Version    string     `json:"version"`
-	LineageID  string     `json:"lineageId"`
-	V0SHA256   string     `json:"v0Sha256"`
-	V1Revision uint64     `json:"v1Revision,omitempty"`
-	Artifacts  []Artifact `json:"artifacts"`
-	DependsOn  []string   `json:"dependsOn,omitempty"`
+	DefaultSlot string     `json:"defaultSlot,omitempty"`
+	InstanceID  string     `json:"instanceId"`
+	Name        string     `json:"name"`
+	OSType      string     `json:"osType"`
+	Version     string     `json:"version"`
+	LineageID   string     `json:"lineageId"`
+	V0SHA256    string     `json:"v0Sha256"`
+	V1Revision  uint64     `json:"v1Revision,omitempty"`
+	Artifacts   []Artifact `json:"artifacts"`
+	DependsOn   []string   `json:"dependsOn,omitempty"`
 }
 
 type System struct {
@@ -191,7 +193,7 @@ func (catalog Catalog) CreateStaging() (id, directory string, err error) {
 
 func (catalog Catalog) createStaging() (id, directory string, identity os.FileInfo, err error) {
 	err = catalog.withStore(true, true, func(store *store, state *state) error {
-		if err := state.requireIdle(); err != nil {
+		if err := store.resumeBeforeMutation(state); err != nil {
 			return err
 		}
 		id = newID()
@@ -225,7 +227,8 @@ func (catalog Catalog) enrollWithID(request Enrollment, id string, stageInfo os.
 		return instance, errors.New("invalid staging ID")
 	}
 	instance = Instance{
-		InstanceID: id, Name: strings.TrimSpace(request.Name), OSType: request.OSType,
+		DefaultSlot: request.DefaultSlot,
+		InstanceID:  id, Name: strings.TrimSpace(request.Name), OSType: request.OSType,
 		Version: request.Version, LineageID: request.LineageID, V1Revision: request.V1Revision,
 		Artifacts: append([]Artifact(nil), request.Artifacts...),
 		DependsOn: append([]string(nil), request.DependsOn...),
@@ -315,11 +318,11 @@ func (catalog Catalog) Delete(id string) error {
 		return err
 	}
 	return catalog.withStore(true, false, func(store *store, state *state) error {
-		if state.Pending != nil {
-			if state.Pending.Kind == "delete" && state.Pending.InstanceID == id {
-				return store.recover(state)
-			}
-			return state.requireIdle()
+		if pending := state.Pending; pending != nil && pending.Kind == "delete" && pending.InstanceID == id {
+			return store.recover(state)
+		}
+		if err := store.resumeBeforeMutation(state); err != nil {
+			return err
 		}
 		instance, exists := state.Instances[id]
 		if !exists {
@@ -369,8 +372,13 @@ func (catalog Catalog) EndActivity(id, token string) error {
 }
 
 func (catalog Catalog) Recover() error {
-	err := catalog.withStore(true, false, func(store *store, state *state) error {
-		return store.recover(state)
+	err := catalog.withControl(true, false, func(locked *store, current *state) error {
+		if current.Pending == nil {
+			return nil
+		}
+		return catalog.withBacking(locked, current, true, false, func(store *store, state *state) error {
+			return store.recover(state)
+		})
 	})
 	if errors.Is(err, ErrNotFound) {
 		return nil
@@ -380,7 +388,7 @@ func (catalog Catalog) Recover() error {
 
 func (catalog Catalog) change(change func(*store, *state) error) error {
 	return catalog.withStore(true, false, func(store *store, state *state) error {
-		if err := state.requireIdle(); err != nil {
+		if err := store.resumeBeforeMutation(state); err != nil {
 			return err
 		}
 		return change(store, state)
@@ -444,6 +452,9 @@ func validateInstance(instance Instance) error {
 	}
 	if !roles[RoleV0] || roles[RoleV1] != (instance.V1Revision > 0) {
 		return errors.New("verified V0 is required; V1 must have a positive revision if and only if present")
+	}
+	if instance.DefaultSlot != "" && instance.DefaultSlot != "V0" && (instance.DefaultSlot != "V1" || !roles[RoleV1]) {
+		return errors.New("default slot is not present in the instance inventory")
 	}
 	return nil
 }

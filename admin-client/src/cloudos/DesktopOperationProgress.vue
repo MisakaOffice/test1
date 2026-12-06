@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { LoadingOutlined } from "@ant-design/icons-vue";
 import type { CloudOSDesktopProgress } from "./simple-types";
 
 const props = defineProps<{ statusId: string; progress?: CloudOSDesktopProgress }>();
@@ -17,7 +18,7 @@ const bytes = computed(() => {
 
 <template>
   <div class="operation-progress">
-    <p :id="statusId" role="status"><slot /></p>
+    <p :id="statusId" role="status"><LoadingOutlined spin /> <slot /></p>
     <progress :aria-labelledby="statusId" :value.attr="progress?.done" :max="progress?.total ?? 1" />
     <p v-if="bytes" class="hint">{{ bytes }}</p>
   </div>
@@ -26,6 +27,8 @@ const bytes = computed(() => {
 <style scoped>
 .operation-progress { display: grid; gap: 0.25rem; }
 p { margin: 0; }
-progress { width: 100%; accent-color: var(--accent); }
-.hint { color: var(--muted); }
+progress { width: 100%; height: 8px; accent-color: #1677ff; }
+progress::-webkit-progress-bar { border-radius: 100px; background: rgba(0, 0, 0, 0.06); }
+progress::-webkit-progress-value { border-radius: 100px; background: #1677ff; }
+.hint { color: rgba(0, 0, 0, 0.55); }
 </style>

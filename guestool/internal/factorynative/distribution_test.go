@@ -8,6 +8,38 @@ import (
 	"clouddesktop/guestool/internal/imagerelease"
 )
 
+func TestRolledBackPortableBundleIsNotALanRelease(t *testing.T) {
+	base := imagebundle.Member{Slot: imagebundle.SlotV0, Offset: distributionReleaseOffset, Size: 4 * mib, VirtualSize: 8 * mib, SHA256: strings.Repeat("a", 64), VirtualDiskID: "22345678-1234-4234-8234-123456789ABC", FileWriteGUID: "32345678-1234-4234-8234-123456789ABC", DataWriteGUID: "42345678-1234-4234-8234-123456789ABC"}
+	child := base
+	child.Offset += base.Size
+	child.Slot, child.SHA256, child.ParentDataGUID = imagebundle.SlotV1, strings.Repeat("b", 64), base.DataWriteGUID
+	child.DataWriteGUID, child.FileWriteGUID = "52345678-1234-4234-8234-123456789ABC", "62345678-1234-4234-8234-123456789ABC"
+	history, err := imagerelease.New("win10-ltsc", base.SHA256, strings.Repeat("1", 32), child.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := imagebundle.Manifest{Version: imagebundle.Version, SystemID: "win10-ltsc", DefaultSlot: imagebundle.SlotV0, V0: base, V1: &child, Release: &history}
+	if err := validateInstanceManifest(manifest); err != nil {
+		t.Fatalf("valid portable V0 default rejected: %v", err)
+	}
+	if err := validateDistributionManifest(manifest); err == nil {
+		t.Fatal("LAN must not silently switch the default to V1")
+	}
+	manifest.DefaultSlot = imagebundle.SlotV1
+	if err := validateDistributionManifest(manifest); err != nil {
+		t.Fatal(err)
+	}
+	manifest.DefaultSlot = "V2"
+	if err := validateInstanceManifest(manifest); err == nil {
+		t.Fatal("accepted unknown default slot")
+	}
+	manifest.DefaultSlot = imagebundle.SlotV0
+	child.ParentDataGUID = child.DataWriteGUID
+	if err := validateInstanceManifest(manifest); err == nil {
+		t.Fatal("accepted a broken V1 parent")
+	}
+}
+
 func TestDistributionRelationRejectsDowngradesForksAndUnknownV1(t *testing.T) {
 	base, first, next := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
 	r1, err := imagerelease.New("win10-ltsc", base, strings.Repeat("d", 32), first)

@@ -27,3 +27,7 @@ test "$(getent shadow tci | cut -d: -f2)" = '!'
 test -d /home/tci && test ! -L /home/tci
 test "$(stat -c %u:%g /home/tci)" = 1000:1000
 chmod 0700 /home/tci
+
+for verb in inventory list devices files preview add; do
+    sudo -l -U tci /usr/local/libexec/cloudos-runtime maintenance "pool-$verb" >/dev/null
+done

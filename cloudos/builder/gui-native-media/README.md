@@ -61,6 +61,8 @@ python -B $tool verify "$out\lan-first-install"
 
 该模式只输出 `p3-update.tar.gz`、`manifest.json` 和 `SHA256SUMS`，没有 ESP、`fstab`、内核、initrd 或系统服务；不接受 QA 探针。归档含应用和工具，以及授权所需的整份 `etc/sudoers` 和对应登记配置。更新已登记目标时，先核对现有 `factory-native.json` 与 manifest 中的登记文件哈希一致。若使用首装变体，预置的 Windows 启动资产只落到 P3 的 `/etc/tci/lan-first-install-boot`，不会写入 ESP。保持数字属主和权限，并用 `--no-overwrite-dir` 保留现有目录权限；不要同时应用底包或 ESP，不要格式化、改 UUID 或替换引导文件。
 
+将支持恢复的 GUI 与 runtime 一起打包，P3 策略仅授权固定命令 `cloudos-runtime maintenance pool-recover`。已安装系统从「管理系统」确认未决事务；恢复不要求插入移动盘或通过新增映像的空间预检。主菜单和只读刷新不会执行恢复。
+
 ### 新装系统的底包及 ESP
 
 验证哈希后，先将 `p3-root.tar.gz` 解入**空的、与源根不同的** Linux 私有目录，再解入选定的 `p3-update.tar.gz`。若使用 GNU tar，由可信维护者以 `--numeric-owner --same-permissions -xzf` 解包；不要在 Windows 用 ZIP 或 NTFS 中转解包，避免丢失 Linux 元数据。离线 writer 安装这些内容时需保留相同元数据；可用 `mke2fs -d` 在已经核实大小的新裸文件中构建 ext4，或由已有的 writer 直接落到确认过的 P3 区域。此工具不提供盘写入命令。应用更新前，核对 P3 的目标区间、格式 UUID、profile 绑定和 `baseManifest`；写盘/ESP 后回读。

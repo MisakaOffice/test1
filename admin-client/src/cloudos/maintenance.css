@@ -1,10 +1,10 @@
 .maintenance-screen {
   display: grid;
-  min-height: 100%;
+  min-height: 100vh;
   box-sizing: border-box;
   place-items: center;
   padding: 24px;
-  background: #f3f6fb;
+  background: #f5f7fa;
 }
 
 .maintenance-card {
@@ -13,40 +13,53 @@
   width: min(100%, 720px);
   box-sizing: border-box;
   padding: clamp(18px, 4vw, 40px);
-  border: 1px solid #d7e1ee;
+  border: 1px solid #f0f0f0;
   border-radius: 16px;
   background: #fff;
-  box-shadow: 0 16px 52px #1b355014;
+  box-shadow: 0 6px 24px rgba(15, 23, 42, 0.06);
+  color: rgba(0, 0, 0, 0.88);
 }
+.maintenance-card.ant-card { padding: 0; }
+.maintenance-card.ant-card > .ant-card-body { display: grid; gap: 16px; padding: clamp(18px, 4vw, 40px); }
 
 .maintenance-card :is(h1, h2, p, ul, dl), .maintenance-form :is(h2, h3, p, ul, dl) { margin: 0; }
-.maintenance-eyebrow { color: #185db3; font-size: .8rem; font-weight: 750; letter-spacing: .12em; }
+.maintenance-card h1 { font-size: clamp(1.5rem, 3vw, 2rem); font-weight: 600; }
+.maintenance-eyebrow { color: #1677ff; font-size: .8rem; font-weight: 600; letter-spacing: .12em; }
 
 .maintenance-form { display: grid; gap: 16px; min-width: 0; }
-.maintenance-form fieldset { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 14px; border: 1px solid #d7e1ee; border-radius: 8px; }
-.maintenance-card :is(button, select, input:not([type="checkbox"]):not([type="radio"])) {
-  min-height: 42px;
-  padding: 6px 12px;
-  border: 1px solid #a8bed9;
-  border-radius: 8px;
+.maintenance-form fieldset { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 14px; border: 1px solid #f0f0f0; border-radius: 8px; background: #fafafa; }
+.maintenance-card :is(select, input:not([type="checkbox"]):not([type="radio"]):not(.ant-input):not(.ant-input-number-input)) {
+  min-height: 32px;
+  padding: 4px 11px;
+  border: 1px solid #d9d9d9;
+  border-radius: 6px;
   background: #fff;
-  color: #16344d;
+  color: rgba(0, 0, 0, 0.88);
+  font: inherit;
+  transition: border-color .2s, box-shadow .2s;
+}
+.maintenance-card :is(select, input):not(.ant-input):focus-visible { outline: none; border-color: #1677ff; box-shadow: 0 0 0 2px rgba(5, 145, 255, 0.1); }
+.maintenance-card :is(select, input):disabled { background: rgba(0, 0, 0, 0.04); color: rgba(0, 0, 0, 0.25); }
+
+.maintenance-card button:not(.ant-btn) {
+  min-height: 32px;
+  padding: 4px 15px;
+  border: 1px solid #d9d9d9;
+  border-radius: 6px;
+  background: #fff;
+  color: rgba(0, 0, 0, 0.88);
   font: inherit;
 }
-
 .maintenance-card button:not(:disabled) { cursor: pointer; }
-.maintenance-card button:not(:disabled):hover { background: #eef5ff; }
-.maintenance-card button:disabled { opacity: .58; }
-.maintenance-card button.maintenance-primary { background: #195cb5; color: #fff; border-color: #195cb5; }
-.maintenance-card button.maintenance-primary:not(:disabled):hover { background: #174987; }
-.maintenance-card [role="alert"] { color: #a1261f; overflow-wrap: anywhere; }
+.maintenance-card button:not(.ant-btn):not(:disabled):hover { color: #1677ff; border-color: #1677ff; }
+.maintenance-card button:not(.ant-btn):disabled { color: rgba(0, 0, 0, 0.25); background: rgba(0, 0, 0, 0.04); cursor: not-allowed; }
+.maintenance-card button.maintenance-primary:not(.ant-btn) { background: #1677ff; color: #fff; border-color: #1677ff; }
+.maintenance-card button.maintenance-primary:not(.ant-btn):not(:disabled):hover { background: #4096ff; }
+.maintenance-card [role="alert"]:not(.ant-alert) { color: #cf1322; overflow-wrap: anywhere; }
 .maintenance-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .maintenance-details { display: grid; gap: 6px 16px; grid-template-columns: auto minmax(0, 1fr); }
 .maintenance-details dd { margin: 0; overflow-wrap: anywhere; }
-.maintenance-warning { padding: 12px; border-inline-start: 3px solid #b45309; background: #fff5df; }
+.maintenance-warning { padding: 12px; border-radius: 8px; border: 1px solid #ffe58f; background: #fffbe6; }
 .maintenance-option { display: flex; align-items: baseline; gap: 8px; }
-.maintenance-storage-link {
-  position: fixed; top: 14px; right: 20px; z-index: 2; padding: 8px 14px;
-  border: 1px solid #c2d0df; border-radius: 8px; background: white; cursor: pointer;
-}
-.maintenance-instances-link.maintenance-storage-link { right: 120px; }
+.maintenance-toolbar { position: fixed; top: 14px; right: 20px; z-index: 2; }
+.maintenance-storage-link { background: #fff; }

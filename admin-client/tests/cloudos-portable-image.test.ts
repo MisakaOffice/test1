@@ -1,6 +1,6 @@
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import SimpleDesktop from "../src/cloudos/SimpleDesktop.vue";
+import PortableImagePanel from "../src/cloudos/PortableImagePanel.vue";
 import { getCloudOSRuntime } from "../src/cloudos/runtime";
 import type { CloudOSRuntimeApi } from "../src/cloudos/types";
 
@@ -44,13 +44,12 @@ function action(name: string): string {
 }
 
 async function openTransfer(mode: "import" | "export", runtime = fakeRuntime()) {
-  const wrapper = mount(SimpleDesktop, { props: { runtime } });
-  await flushPromises();
-  expect(wrapper.find(action(`image-${mode}`)).exists()).toBe(false);
+  const current = await runtime.desktopStatus(system.id);
+  if (!current.ok || !current.imageUpdates) throw new Error("fixture status must carry image updates");
   expect(runtime.desktopPortableDevices).not.toHaveBeenCalled();
-  await wrapper.get(action("image-settings")).trigger("click");
-  await wrapper.get(action(`image-${mode}`)).trigger("click");
+  const wrapper = mount(PortableImagePanel, { props: { action: mode, runtime, systemId: system.id, systemName: system.name, updates: current.imageUpdates } });
   await flushPromises();
+  expect(runtime.desktopPortableDevices).toHaveBeenLastCalledWith(system.id);
   return { runtime, wrapper, panel: wrapper.get("#desktop-portable-image") };
 }
 
@@ -84,14 +83,14 @@ describe("CloudOS portable system images", () => {
     expect(panel.get("progress").attributes("value")).toBe("1024");
     expect(panel.text()).toMatch(/压缩.*1,024.*字节/s);
     expect(panel.text()).not.toContain("导出完成");
-    expect(wrapper.get<HTMLButtonElement>(action("start")).element.disabled).toBe(true);
     expect(panel.get<HTMLButtonElement>(action("close-portable-transfer")).element.disabled).toBe(true);
     runtime.desktopPortableStatus.mockResolvedValueOnce({ ...progress, state: "done", phase: "complete" });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(panel.text()).toContain("导出完成");
     expect(panel.text()).toContain("安全拔出");
+    expect(wrapper.emitted("close")).toBeUndefined();
     await panel.get(action("close-portable-transfer")).trigger("click");
-    expect(wrapper.get<HTMLButtonElement>(action("start")).element.disabled).toBe(false);
+    expect(wrapper.emitted("close")).toEqual([[false]]);
   });
 
   it("previews a FAT32 index, warns when V1 will be removed, and installs only after confirmation", async () => {
@@ -117,14 +116,11 @@ describe("CloudOS portable system images", () => {
     expect(panel.text()).toContain("512 / 1,024 字节");
 
     runtime.desktopPortableStatus.mockResolvedValueOnce({ ...progress, state: "done", phase: "complete" });
-    runtime.desktopStatus.mockResolvedValueOnce({ ...status, snapshots: [], imageUpdates: { version: "V0", previous: "", draft: false } });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(panel.text()).toContain("导入完成");
     await panel.get(action("close-portable-transfer")).trigger("click");
     await flushPromises();
-    expect(runtime.desktopStatus).toHaveBeenCalledTimes(2);
-    expect(wrapper.text()).toContain("还原至：V0");
-    expect(wrapper.find(action("image-rollback")).exists()).toBe(false);
+    expect(wrapper.emitted("close")).toEqual([[true]]);
     expect(runtime.desktopStart).not.toHaveBeenCalled();
   });
 
@@ -205,7 +201,7 @@ describe("CloudOS portable system images", () => {
     const runtime = fakeRuntime(false, false);
     runtime.desktopPortableExport.mockResolvedValueOnce({ ok: false, message: "本机授权已过期" });
     runtime.desktopPortableStatus.mockResolvedValueOnce({ ...progress, state: "failed", message: "移动盘已断开：input/output error" });
-    const { panel, wrapper } = await openTransfer("export", runtime);
+    const { panel } = await openTransfer("export", runtime);
     await panel.get("#portable-device").setValue(drive.id);
     await panel.get(action("confirm-portable-transfer")).trigger("click");
     await flushPromises();
@@ -217,9 +213,9 @@ describe("CloudOS portable system images", () => {
     expect(panel.text()).not.toMatch(/导出完成|安全拔出/);
     await panel.get(action("close-portable-transfer")).trigger("click");
     runtime.desktopPortableDevices.mockResolvedValueOnce({ ok: true, devices: [] });
-    await wrapper.get(action("image-export")).trigger("click");
-    await flushPromises();
-    expect(wrapper.get("#desktop-portable-image").text()).toContain("未发现可用的移动盘");
+    runtime.desktopPortableDevices.mockClear();
+    const reopened = await openTransfer("export", runtime);
+    expect(reopened.panel.text()).toContain("未发现可用的移动盘");
   });
 
   it("stops polling after unmount without sending a cancellation", async () => {

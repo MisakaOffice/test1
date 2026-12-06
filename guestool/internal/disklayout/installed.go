@@ -353,13 +353,30 @@ func verifyInstalledMounts(table []mountEntry, disk blockDevice, mounts Mounts, 
 		{"CloudOS root", mounts.Cloud, disk.Children[2]},
 		{"cache", mounts.Cache, disk.Children[3]},
 	} {
-		entry, err := exactMount(table, wanted.target, wanted.part.Number)
+		var entry mountEntry
+		var err error
+		if wanted.role == "cache" {
+			entry, err = installedCapacityCacheMount(table, wanted.target, wanted.part.Number, probe.sourceDevice)
+			if err == nil && entry.ID == 0 {
+				err = errors.New("missing registered cache mount")
+			}
+			if err == nil {
+				for _, other := range table {
+					if other.Target != wanted.target && (other.Number == wanted.part.Number || other.Number == entry.Number) {
+						err = fmt.Errorf("cache is also mounted at %q", other.Target)
+						break
+					}
+				}
+			}
+		} else {
+			entry, err = exactMount(table, wanted.target, wanted.part.Number)
+		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", wanted.role, err)
 		}
 		if wanted.role == "cache" {
-			if err := verifyCacheMount(entry, probe.sourceDevice); err != nil {
-				return err
+			if !safeWritableOptions(entry.VFSOptions) || !safeWritableOptions(entry.FSOptions) {
+				return errors.New("cache must be mounted read-write without forcing NTFS recovery")
 			}
 		} else if entry.Filesystem != wanted.part.Filesystem {
 			return fmt.Errorf("%s at %q is not mounted as %s", wanted.role, wanted.target, wanted.part.Filesystem)
@@ -394,23 +411,6 @@ func exactMount(table []mountEntry, target, number string) (mountEntry, error) {
 		return mountEntry{}, fmt.Errorf("%q is not a unique, exact mount of registered device %s", target, number)
 	}
 	return match, nil
-}
-
-func verifyCacheMount(entry mountEntry, sourceDevice func(string) (string, error)) error {
-	switch entry.Filesystem {
-	case "ntfs3":
-	case "fuseblk":
-		number, err := sourceDevice(entry.Source)
-		if err != nil || number != entry.Number {
-			return errors.New("cache fuseblk source does not resolve to the registered NTFS block device")
-		}
-	default:
-		return fmt.Errorf("cache is mounted with unsupported filesystem %q", entry.Filesystem)
-	}
-	if !safeWritableOptions(entry.VFSOptions) || !safeWritableOptions(entry.FSOptions) {
-		return errors.New("cache must be mounted read-write without forcing NTFS recovery")
-	}
-	return nil
 }
 
 func safeWritableOptions(options string) bool {

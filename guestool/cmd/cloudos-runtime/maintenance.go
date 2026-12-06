@@ -132,6 +132,23 @@ func maintenanceText(args map[string]json.RawMessage, key string) (string, error
 	return value, nil
 }
 
+func installedMaintenanceCapabilities(helper, factory, standalone bool) []string {
+	caps := []string{"storage-preview"}
+	if helper {
+		caps = append(caps, "systems-list", "systems-rename", "systems-default", "systems-delete")
+	}
+	if factory {
+		caps = append(caps, "factory-rename")
+	}
+	if (factory && helper) || (!factory && standalone) {
+		caps = append(caps, "pool-inventory", "pool-list", "pool-delete", "pool-rename", "pool-devices", "pool-files", "pool-preview", "pool-add")
+	}
+	if slices.Contains(caps, "pool-list") {
+		caps = append(caps, "pool-recover")
+	}
+	return caps
+}
+
 func maintenanceRequest(op string, reader io.Reader) (any, error) {
 	data, err := io.ReadAll(io.LimitReader(reader, 8193))
 	if err != nil || len(data) > 8192 {
@@ -156,13 +173,10 @@ func maintenanceRequest(op string, reader io.Reader) (any, error) {
 	defer cancel()
 	caps := []string{}
 	if env == "installed" {
-		caps = append(caps, "storage-preview")
-		if hasMaintenanceHelper("cloudos-systems") {
-			caps = append(caps, "systems-list", "systems-rename", "systems-default", "systems-delete")
-			if info, err := os.Lstat(factoryNativeConfigPath); err == nil && info.Mode().IsRegular() {
-				caps = append(caps, "pool-inventory", "pool-list", "pool-delete", "pool-rename", "pool-devices", "pool-files", "pool-preview", "pool-add")
-			}
-		}
+		info, configErr := os.Lstat(factoryNativeConfigPath)
+		factory := configErr == nil && info.Mode().IsRegular()
+		standalone := (op == "status" || strings.HasPrefix(op, "pool-")) && errors.Is(configErr, os.ErrNotExist) && factorynative.StandaloneInstancePoolAvailable(ctx)
+		caps = installedMaintenanceCapabilities(hasMaintenanceHelper("cloudos-systems"), factory, standalone)
 	}
 	disks := []maintenanceDisk{}
 	if env == "live" {
@@ -184,6 +198,20 @@ func maintenanceRequest(op string, reader io.Reader) (any, error) {
 	}
 	if strings.HasPrefix(op, "pool-") {
 		return instanceMedia(context.Background(), op, args)
+	}
+	if op == "factory-rename" {
+		if len(args) != 2 {
+			return nil, errors.New("系统重命名参数无效")
+		}
+		id, err := maintenanceText(args, "systemId")
+		if err != nil || !validNativeID(id) {
+			return nil, errors.New("无效的系统标识")
+		}
+		name, err := maintenanceText(args, "name")
+		if err != nil {
+			return nil, err
+		}
+		return renameFactoryNative(id, name)
 	}
 	if strings.HasPrefix(op, "systems-") {
 		verb := strings.TrimPrefix(op, "systems-")

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { Alert, Button, Modal } from "ant-design-vue";
+import { Alert, Button, Modal, Tag, Typography } from "ant-design-vue";
+import { FileImageOutlined, FolderOutlined, ReloadOutlined, UsbOutlined, UpOutlined } from "@ant-design/icons-vue";
 import type { CloudOSImportMediaDevice, CloudOSImportMediaEntry, CloudOSOperationResult, CloudOSRuntimeApi } from "./types";
 
 const props = defineProps<{
@@ -172,20 +173,21 @@ onBeforeUnmount(() => { active = false; });
 <template>
   <Modal
     :open="true"
-    title="从 U 盘 / 移动硬盘导入镜像"
     :width="620"
     :closable="!importing"
     :keyboard="!importing"
     :mask-closable="!importing"
     @cancel="close"
   >
+    <template #title><UsbOutlined class="media-picker-title-icon" /> 从 U 盘 / 移动硬盘导入镜像</template>
     <div class="media-picker">
       <div class="media-picker-row">
-        <label for="import-media-volume">选择导入卷</label>
-        <Button data-action="refresh-import-media" :disabled="controlsLocked || activity === 'scan'" @click="scanMedia">刷新设备</Button>
+        <label for="import-media-volume" class="media-picker-label">选择导入卷</label>
+        <Button size="small" data-action="refresh-import-media" :disabled="controlsLocked || activity === 'scan'" :loading="activity === 'scan'" @click="scanMedia"><template #icon><ReloadOutlined /></template>刷新设备</Button>
       </div>
       <select
         id="import-media-volume"
+        class="media-picker-select"
         aria-label="导入卷"
         :value="selectedDevice?.id ?? ''"
         :disabled="controlsLocked || activity === 'scan' || !devices.length"
@@ -196,12 +198,13 @@ onBeforeUnmount(() => { active = false; });
           {{ device.label || "未命名卷" }}（{{ device.filesystem || "未知" }} · {{ formatSize(device.sizeBytes) }}）
         </option>
       </select>
-      <div v-if="selectedDevice" class="media-picker-meta">
-        文件系统：{{ selectedDevice.filesystem || "未知" }} · 容量：{{ formatSize(selectedDevice.sizeBytes) }}
+      <div v-if="selectedDevice" class="media-picker-tags">
+        <Tag>文件系统：{{ selectedDevice.filesystem || "未知" }}</Tag>
+        <Tag>容量：{{ formatSize(selectedDevice.sizeBytes) }}</Tag>
       </div>
       <Alert v-if="problem" :type="problem.disconnected ? 'warning' : 'error'" :message="problem.message" show-icon>
         <template #action>
-          <Button size="small" data-action="retry-import-media" :disabled="controlsLocked" @click="retry">重试</Button>
+          <Button size="small" data-action="retry-import-media" :disabled="controlsLocked" @click="retry"><span>重试</span></Button>
         </template>
       </Alert>
       <div v-if="activity === 'scan'" class="media-picker-meta" role="status">正在扫描设备…</div>
@@ -215,8 +218,8 @@ onBeforeUnmount(() => { active = false; });
 
       <template v-if="selectedDevice">
         <div class="media-picker-row media-picker-location">
-          <Button data-action="media-parent-directory" :disabled="controlsLocked || !directory" @click="goUp">上一级</Button>
-          <span>当前位置：/{{ directory }}</span>
+          <Button size="small" data-action="media-parent-directory" :disabled="controlsLocked || !directory" @click="goUp"><template #icon><UpOutlined /></template>上一级</Button>
+          <Typography.Text type="secondary" class="media-picker-path">当前位置：/{{ directory }}</Typography.Text>
         </div>
         <div v-if="activity === 'browse'" class="media-picker-meta" role="status">正在读取目录…</div>
         <template v-else-if="!problem">
@@ -231,18 +234,22 @@ onBeforeUnmount(() => { active = false; });
                 :aria-pressed="entry.kind === 'image' ? entry.path === selectedPath : undefined"
                 @click="selectEntry(entry)"
               >
-                <span>{{ entry.name }}</span>
+                <span class="media-picker-entry-name">
+                  <FolderOutlined v-if="entry.kind === 'directory'" class="media-picker-entry-icon" />
+                  <FileImageOutlined v-else class="media-picker-entry-icon media-picker-entry-icon-image" />
+                  {{ entry.name }}
+                </span>
                 <span class="media-picker-meta">{{ entry.kind === "directory" ? "目录 ›" : formatSize(entry.sizeBytes) }}</span>
               </button>
             </li>
           </ul>
         </template>
       </template>
-      <p v-if="selectedPath" class="media-picker-selection">已选镜像：/{{ selectedPath }}</p>
+      <p v-if="selectedPath" class="media-picker-selection"><FileImageOutlined /> 已选镜像：/{{ selectedPath }}</p>
       <Alert v-if="importing" type="info" message="正在导入镜像，请勿拔出设备。" show-icon role="status" />
     </div>
     <template #footer>
-      <Button data-action="cancel-media-import" :disabled="importing" @click="close">取消</Button>
+      <Button data-action="cancel-media-import" :disabled="importing" @click="close"><span>取消</span></Button>
       <Button type="primary" data-action="confirm-media-import" :disabled="!canConfirm" :loading="importing" @click="confirmImport">确认导入</Button>
     </template>
   </Modal>
@@ -254,12 +261,25 @@ onBeforeUnmount(() => { active = false; });
   gap: 12px;
 }
 
-.media-picker select {
+.media-picker-title-icon { color: #1677ff; }
+.media-picker-label { font-size: 13px; color: rgba(0, 0, 0, 0.65); }
+
+.media-picker-select {
   width: 100%;
-  padding: 7px 10px;
+  min-height: 32px;
+  padding: 4px 11px;
   border: 1px solid #d9d9d9;
   border-radius: 6px;
+  background: #fff;
+  color: rgba(0, 0, 0, 0.88);
+  font: inherit;
+  transition: border-color .2s, box-shadow .2s;
 }
+.media-picker-select:hover:not(:disabled) { border-color: #4096ff; }
+.media-picker-select:focus-visible { outline: none; border-color: #1677ff; box-shadow: 0 0 0 2px rgba(5, 145, 255, 0.1); }
+.media-picker-select:disabled { background: rgba(0, 0, 0, 0.04); color: rgba(0, 0, 0, 0.25); cursor: not-allowed; }
+
+.media-picker-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 
 .media-picker-row {
   display: flex;
@@ -273,8 +293,10 @@ onBeforeUnmount(() => { active = false; });
   overflow-wrap: anywhere;
 }
 
+.media-picker-path { min-width: 0; overflow-wrap: anywhere; }
+
 .media-picker-meta {
-  color: #667085;
+  color: rgba(0, 0, 0, 0.45);
 }
 
 .media-picker-entries {
@@ -285,10 +307,11 @@ onBeforeUnmount(() => { active = false; });
   border: 1px solid #d9d9d9;
   border-radius: 6px;
   list-style: none;
+  background: #fff;
 }
 
 .media-picker-entries li + li {
-  border-top: 1px solid #eef2f7;
+  border-top: 1px solid #f0f0f0;
 }
 
 .media-picker-entries button {
@@ -305,6 +328,10 @@ onBeforeUnmount(() => { active = false; });
   overflow-wrap: anywhere;
   cursor: pointer;
 }
+
+.media-picker-entry-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.media-picker-entry-icon { color: #faad14; }
+.media-picker-entry-icon-image { color: #1677ff; }
 
 .media-picker-entries button:hover:not(:disabled),
 .media-picker-entries button[aria-pressed="true"] {
@@ -323,6 +350,11 @@ onBeforeUnmount(() => { active = false; });
 
 .media-picker-selection {
   margin: 0;
+  padding: 8px 12px;
+  border: 1px solid #91caff;
+  border-radius: 6px;
+  background: #e6f4ff;
+  color: #0958d9;
   font-weight: 600;
   overflow-wrap: anywhere;
 }

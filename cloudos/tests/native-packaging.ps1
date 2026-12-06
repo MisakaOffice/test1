@@ -30,6 +30,10 @@ $accountHook = Get-Content -Raw -LiteralPath $accountHookPath
 foreach ($required in 'useradd','--uid 1000','--gid 1000','--password','/home/tci','/etc/tci','chmod 0755','getent shadow','id -G') {
   if (!$accountHook.Contains($required)) {throw "Missing persistent kiosk provisioning check: $required"}
 }
+if (!$accountHook.Contains('sudo -l -U tci /usr/local/libexec/cloudos-runtime maintenance "pool-$verb"') -or
+    !$accountHook.Contains('in inventory list devices files preview add')) {
+  throw 'The Live root must verify kiosk authorization for the standalone USB import workflow.'
+}
 if (!$live.Contains('chmod 0755 "$BUILD_DIR"/config/hooks/live/*.hook.chroot')) {throw 'All packaged Live hooks must be executable'}
 $bootAppend = [regex]::Match($live, '(?m)^\s*--bootappend-live\s+"(?<arguments>[^"\r\n]+)"\s*$')
 if (!$bootAppend.Success) {throw 'Missing the default live-build kernel parameters'}

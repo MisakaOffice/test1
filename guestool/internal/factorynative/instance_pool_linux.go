@@ -52,7 +52,16 @@ func checkInstancePoolDirectory(point string, create bool) error {
 	return nil
 }
 
-func InstanceInventory() (systemcatalog.Snapshot, error) {
+func InstanceInventory(ctx context.Context) (systemcatalog.Snapshot, error) {
+	if standaloneInstancePool() {
+		var inventory systemcatalog.Snapshot
+		err := withStandaloneInstancePool(ctx, false, nil, func(catalog systemcatalog.Catalog, _ InstancePreparation, _ string) error {
+			var err error
+			inventory, err = catalog.Inventory()
+			return err
+		})
+		return inventory, err
+	}
 	profile, err := loadProfile()
 	if err != nil {
 		return systemcatalog.Snapshot{}, err
@@ -90,6 +99,14 @@ func instanceControlDir(diskID string) string {
 }
 
 func WithInstancePool(ctx context.Context, write bool, manifest *imagebundle.Manifest, use func(systemcatalog.Catalog, InstancePreparation, string) error) error {
+	if manifest != nil {
+		if err := validateInstanceManifest(*manifest); err != nil {
+			return err
+		}
+	}
+	if standaloneInstancePool() {
+		return withStandaloneInstancePool(ctx, write, manifest, use)
+	}
 	profile, err := loadProfile()
 	if err != nil {
 		return err
@@ -121,14 +138,7 @@ func WithInstancePool(ctx context.Context, write bool, manifest *imagebundle.Man
 		}
 		return true, session.store.mount(ctx, write, true, func(mount versionMount) error {
 			if manifest != nil {
-				if err := validateDistributionManifest(*manifest); err != nil {
-					return err
-				}
-				size := manifest.V0.Size
-				if manifest.V1 != nil {
-					size += manifest.V1.Size
-				}
-				if err := mount.checkSpace(uint64(size)); err != nil {
+				if err := mount.checkSpace(instanceManifestBytes(*manifest)); err != nil {
 					return err
 				}
 			}
@@ -141,4 +151,12 @@ func WithInstancePool(ctx context.Context, write bool, manifest *imagebundle.Man
 		})
 	})
 	return err
+}
+
+func instanceManifestBytes(manifest imagebundle.Manifest) uint64 {
+	size := uint64(manifest.V0.Size)
+	if manifest.V1 != nil {
+		size += uint64(manifest.V1.Size)
+	}
+	return size
 }

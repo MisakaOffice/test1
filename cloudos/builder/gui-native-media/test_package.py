@@ -80,6 +80,9 @@ class MediaContracts(unittest.TestCase):
             with tarfile.open(output / media.UPDATE_ARCHIVE) as archive:
                 self.assertEqual({entry.name for entry in archive if entry.isfile()},
                                  {"etc/sudoers", media.PROFILE, media.RUNTIME, media.HELPER, "usr/local/libexec/cloudos-systems"})
+                policy = archive.extractfile("etc/sudoers").read()
+                self.assertIn(b"tci ALL=(root) NOPASSWD: /usr/local/libexec/cloudos-runtime maintenance pool-recover\n", policy)
+                self.assertIn(b"tci ALL=(root) NOPASSWD: /usr/local/libexec/cloudos-runtime maintenance factory-rename\n", policy)
             files = {name: (b"fixture", 0o600) for name in manifest["inputs"] | {"etc/fstab": ""}}
             (output / media.UPDATE_ARCHIVE).unlink()
             media.archive_output(output / media.UPDATE_ARCHIVE, lambda archive: media.add_entries(archive, files, {}))
@@ -155,6 +158,8 @@ class MediaContracts(unittest.TestCase):
 
     def test_blank_lan_policy_can_use_full_registered_ui_without_changing_sudoers(self):
         policy = media.sudoers(None, blank_system_id="win10-ltsc")
+        self.assertIn("maintenance pool-recover\n", policy)
+        self.assertIn("maintenance factory-rename\n", policy)
         registered = media.sudoers("win10-ltsc", image_updates=True)
         self.assertEqual(policy.splitlines(), [line for line in registered.splitlines() if " desktop-mode " not in line])
         for forbidden in ("NOPASSWD: ALL", "image-authorize", "lan-provision", "internal-lan", "baseline-init", "*"):

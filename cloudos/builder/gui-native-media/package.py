@@ -250,6 +250,7 @@ def sudoers(system_id, image_updates=False, *, blank_system_id=None, lan=None):
     commands += tuple(f"maintenance systems-{verb}" for verb in ("list", "rename", "default", "delete"))
     first_install = blank_system_id is not None
     commands += tuple(f"maintenance pool-{verb}" for verb in ("inventory", "list", "delete", "rename", "devices", "files", "preview", "add"))
+    commands += ("maintenance pool-recover", "maintenance factory-rename")
     if not first_install:
         commands += (f"desktop-mode {args} --mode keep", f"desktop-mode {args} --mode restore --snapshot factory-baseline")
     if first_install or (image_updates if lan is None else lan):

@@ -1,6 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import CloudOSBootApp from "../src/cloudos/CloudOSBootApp.vue";
+import { getCloudOSRuntime } from "../src/cloudos/runtime";
 
 enableAutoUnmount(afterEach);
 afterEach(() => vi.unstubAllGlobals());
@@ -14,18 +15,30 @@ function app(handler?: Handler) {
 
 const status = (environment: string, capabilities: string[] = [], disks?: unknown[]) => ({ ok: true, data: { environment, capabilities, disks } });
 
-it("previews a removable bundle and adds it as a new instance only on confirmation", async () => {
+it.each([["pool-inventory", "pool-list", "pool-add"], ["systems-list", "pool-inventory", "pool-list", "pool-add"]])("previews and imports from the home page without presenting an unverified boot option (%s)", async (...capabilities) => {
   const device="media-"+"a".repeat(64), file="LTSC.cloudos.qcow2", name="考试系统", token="b".repeat(64);
+  let imported: unknown[] = [];
   const request = vi.fn<Handler>().mockImplementation(async (op) => {
-    if(op==="status")return status("installed",["systems-list","pool-add"]);
-    const data:Record<string,unknown>={"pool-list":{schemaVersion:1,systems:[],defaultInstanceId:""},"pool-devices":[{id:device,label:"移动硬盘"}],"pool-files":[{name:file,sizeBytes:10500}],"pool-preview":{sourceSystem:"win-ltsc",slot:"V0",bytes:16000,token},"pool-add":{instanceId:"c".repeat(32),name}};
+    if(op==="status")return status("installed",capabilities);
+    if(op==="pool-add")imported=[{instanceId:"c".repeat(32),name,osType:"windows",version:"V0"}];
+    const data:Record<string,unknown>={"pool-inventory":{schemaVersion:1,systems:imported,defaultInstanceId:""},"pool-list":{schemaVersion:1,systems:imported,defaultInstanceId:""},"pool-devices":[{id:device,label:"移动硬盘"}],"pool-files":[{name:file,sizeBytes:10500}],"pool-preview":{sourceSystem:"win-ltsc",slot:"V0",bytes:16000,token},"pool-add":{instanceId:"c".repeat(32),name}};
     return {ok:true,data:data[op]};
   });
-  const wrapper=app(request);await flushPromises();await wrapper.get(".maintenance-instances-link").trigger("click");await flushPromises();await wrapper.get('[data-action="add-system"]').trigger("click");await flushPromises();
+  vi.stubGlobal("cloudos", { ...getCloudOSRuntime(),
+    discover: vi.fn().mockResolvedValue({ systems: [{ id: "office", name: "办公 Windows", osType: "windows", bootMode: "uefi", ready: false }], snapshots: [], targetDisks: [] }),
+    desktopStatus: vi.fn().mockResolvedValue({ ok: true, systemId: "office", mode: "keep", baseline: "", snapshots: [], ready: true, canSnapshot: true }),
+    desktopStart: vi.fn() });
+  vi.stubGlobal("cloudosMaintenance", { request });
+  const wrapper=mount(CloudOSBootApp);await flushPromises();
+  expect(wrapper.find(".maintenance-instances-link").exists()).toBe(false);
+  await wrapper.get('[data-action="add-system-home"]').trigger("click");await flushPromises();
   await wrapper.get('[aria-label="导入移动盘"]').setValue(device);await flushPromises();await wrapper.get('[aria-label="导入文件"]').setValue(file);await wrapper.get('[aria-label="新系统名称"]').setValue(name);
   await wrapper.get('[data-action="preview-add"]').trigger("click");await flushPromises();expect(request.mock.calls.some(([op])=>op==="pool-add")).toBe(false);
   await wrapper.get('[data-action="confirm-add"]').trigger("click");await flushPromises();expect(request).toHaveBeenCalledWith("pool-add",{device,file,name,token});
-  expect(wrapper.text()).toContain("已添加");
+  expect(wrapper.text()).toContain("已导入");
+  expect(wrapper.text()).toContain("尚未验证");
+  expect(wrapper.get(`[data-system-start="pool:${"c".repeat(32)}"]`).attributes("disabled")).toBeDefined();
+  expect((window as unknown as { cloudos: { desktopStart: ReturnType<typeof vi.fn> } }).cloudos.desktopStart).not.toHaveBeenCalled();
 });
 
 it("shows real sub-MiB tail space instead of rounding it to zero GiB", async () => {

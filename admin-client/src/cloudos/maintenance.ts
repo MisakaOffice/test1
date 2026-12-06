@@ -1,7 +1,8 @@
 export type MaintenanceOperation = "pool-inventory" | "pool-list" | "pool-delete" | "pool-rename" | "pool-devices" | "pool-files" | "pool-preview" | "pool-add" | "status" | "install-preview" | "install-apply" | "capture-list" | "capture-export" |
+  "pool-recover" | "factory-rename" |
   "systems-list" | "systems-rename" | "systems-default" | "systems-delete" | "storage-preview" | "storage-expand";
 
-interface MaintenanceReply {
+export interface MaintenanceReply {
   ok: boolean;
   data?: unknown;
   message?: string;

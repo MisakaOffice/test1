@@ -1,10 +1,10 @@
 import { execFile } from "node:child_process";
 
-const operations = new Set(["status", "install-preview", "install-apply", "capture-list", "capture-export", "systems-list", "systems-rename", "systems-default", "systems-delete", "storage-preview", "storage-expand"]);
-export const maintenanceMutations = new Set(["install-apply", "capture-export", "systems-rename", "systems-default", "systems-delete", "storage-expand"]);
+const operations = new Set(["status", "install-preview", "install-apply", "capture-list", "capture-export", "systems-list", "systems-rename", "systems-default", "systems-delete", "storage-preview", "storage-expand", "factory-rename"]);
+export const maintenanceMutations = new Set(["install-apply", "capture-export", "systems-rename", "systems-default", "systems-delete", "storage-expand", "factory-rename"]);
 type Reply = { ok: true; data: unknown } | { ok: false; message: string };
-for (const verb of ["inventory", "list", "delete", "rename", "devices", "files", "preview", "add"]) operations.add(`pool-${verb}`);
-for (const verb of ["delete", "rename", "add"]) maintenanceMutations.add(`pool-${verb}`);
+for (const verb of ["inventory", "list", "delete", "rename", "devices", "files", "preview", "add", "recover"]) operations.add(`pool-${verb}`);
+for (const verb of ["delete", "rename", "add", "recover"]) maintenanceMutations.add(`pool-${verb}`);
 const unavailable: Reply = { ok: false, message: "维护程序不可用或未返回有效回执。" };
 
 export function maintenanceInput(operation: unknown, args: unknown): string | undefined {

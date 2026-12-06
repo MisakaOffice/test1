@@ -2,6 +2,8 @@
 
 The installed P3 CloudOS root holds `/etc/tci/factory-native.json`. It is a root-owned regular file with mode `0600`, one hard link, and protected directories. Its schema is exactly `schemaVersion: 1`, `systemId`, `name`, `machineUuid`, `diskGuid`, `espPartUuid`, `cachePartUuid`, `baseSha256`, and `blankSha256`. The factory registration must not coexist with `/etc/tci/native-vhdx.json` or `/etc/tci/desktop-volume.json`, including broken links or invalid files. Do not stage it into a transient Live system.
 
+An optional display-name override lives beside it at `/etc/tci/factory-native-name.json` (same ownership and mode rules; schema exactly `schemaVersion: 1`, `systemId`, `name`). The `factory-rename` maintenance IPC (`{systemId, name}`) writes it atomically, and `discover` reports the override name while keeping the sealed registration untouched. Deleting the file restores the registered name.
+
 `discover` returns the registered Windows system regardless of legacy inventory or boot readiness. The installed kiosk uses the existing privileged `cloudos-runtime` IPC commands:
 
 - `desktop-status --system-id win10-ltsc` checks the helper without writes. The factory reply includes `factoryBaseline: {"id":"factory-baseline","name":"出厂基线"}`, an empty `snapshots` array, and `canSnapshot: false`.

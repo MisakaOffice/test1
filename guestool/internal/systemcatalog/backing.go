@@ -220,6 +220,13 @@ func (state *state) requireIdle() error {
 	return nil
 }
 
+func (store *store) resumeBeforeMutation(state *state) error {
+	if state.PoolID == "" {
+		return state.requireIdle()
+	}
+	return store.recover(state)
+}
+
 func (store *store) recover(state *state) error {
 	pending := state.Pending
 	if pending == nil {

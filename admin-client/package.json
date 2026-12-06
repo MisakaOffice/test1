@@ -5,6 +5,7 @@
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
+    "preview:cloudos": "vite --config vite.preview.config.ts",
     "build": "vue-tsc --noEmit && electron-vite build",
     "test": "vitest run",
     "typecheck": "vue-tsc --noEmit",

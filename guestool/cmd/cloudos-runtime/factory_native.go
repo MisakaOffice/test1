@@ -24,6 +24,7 @@ import (
 
 const (
 	factoryNativeConfigPath   = "/etc/tci/factory-native.json"
+	factoryNativeNamePath     = "/etc/tci/factory-native-name.json"
 	lanFirstInstallPolicyPath = "/etc/tci/lan-first-install.json"
 	nativeConfigPath          = "/etc/tci/native-vhdx.json"
 	volumeConfigPath          = "/etc/tci/desktop-volume.json"
@@ -139,6 +140,33 @@ func (profile factoryNativeProfile) binding() string {
 
 func (profile factoryNativeProfile) systemRecord() cloudosruntime.SystemRecord {
 	return cloudosruntime.SystemRecord{ID: profile.SystemID, Name: profile.Name, OSType: "windows", BootMode: "UEFI", MaterializationMode: "factory-native"}
+}
+
+type factoryNativeName struct {
+	SchemaVersion int    `json:"schemaVersion"`
+	SystemID      string `json:"systemId"`
+	Name          string `json:"name"`
+}
+
+func validFactoryDisplayName(name string) bool {
+	return name != "" && len(name) <= 256 && strings.TrimSpace(name) == name && utf8.ValidString(name) &&
+		!strings.ContainsRune(name, utf8.RuneError) && !strings.ContainsFunc(name, unicode.IsControl)
+}
+
+func decodeFactoryNativeName(data []byte, systemID string) (string, error) {
+	var override factoryNativeName
+	if len(data) > 4096 || nativegate.StrictJSON(data, &override) != nil || override.SchemaVersion != 1 ||
+		override.SystemID != systemID || !validFactoryDisplayName(override.Name) {
+		return "", errors.New("出厂桌面显示名称记录无效")
+	}
+	return override.Name, nil
+}
+
+func encodeFactoryNativeName(systemID, name string) ([]byte, error) {
+	if !validNativeID(systemID) || !validFactoryDisplayName(name) {
+		return nil, errors.New("系统名称无效：不能为空、不能含控制字符或首尾空白，且不超过 256 字节")
+	}
+	return json.Marshal(factoryNativeName{SchemaVersion: 1, SystemID: systemID, Name: name})
 }
 
 func discoverWithFactory(factory func() (*cloudosruntime.SystemRecord, error), legacy func() (any, error)) (any, error) {

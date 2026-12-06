@@ -246,6 +246,15 @@ func (catalog Catalog) plan(action Action) (Plan, error) {
 			return Plan{}, errors.New("no registered update draft")
 		}
 		plan.Parent = catalog.Draft.Parent
+		if action == Discard && catalog.Pending == nil {
+			needed := len(catalog.Detached) + len(catalog.OldOrdinary) + len(catalog.RetiredDrafts) + 1
+			if catalog.Reclaim != nil {
+				needed++
+			}
+			if needed > maxVersions {
+				return Plan{}, errors.New("too many retained baseline files; verify and reclaim eligible files before discarding")
+			}
+		}
 		if action == Publish {
 			if catalog.Draft.Parent != catalog.Published {
 				return Plan{}, errors.New("the update draft is not based on the latest released generation")

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { Alert as AAlert, Button as AButton, Card as ACard, Space as ASpace, TypographyText as ATypographyText, TypographyTitle as ATypographyTitle } from "ant-design-vue";
+import { ArrowLeftOutlined, EyeOutlined, ReloadOutlined } from "@ant-design/icons-vue";
 import { CLOUDOS_PORTABLE_ACTIONS, describePortableDevice, formatPortableSize } from "./portable-types";
 import type { CloudOSPortableAction, CloudOSPortableFile, CloudOSPortableJob, CloudOSPortablePreview, CloudOSPortableResult, CloudOSPortableRuntimeApi } from "./portable-types";
 import { cloudOSPublishedSlots } from "./simple-types";
@@ -203,85 +205,116 @@ onBeforeUnmount(() => {
 
 <template>
   <section id="desktop-portable-image" class="portable-panel" aria-labelledby="portable-title">
-    <h3 id="portable-title">{{ CLOUDOS_PORTABLE_ACTIONS[action] }}</h3>
+    <a-typography-title id="portable-title" :level="5" class="portable-title">{{ CLOUDOS_PORTABLE_ACTIONS[action] }}</a-typography-title>
     <template v-if="!jobId">
-      <template v-if="!importing">
-        <p>来源：{{ systemName }}（{{ systemId }}） · 已发布槽位：{{ slots.join("、") }} · 默认启动：{{ updates.version }}</p>
-        <p class="hint">{{ updates.draft ? "有未发布的更新草稿，草稿不随映像导出。" : "没有未发布的更新草稿。" }}个人数据盘和普通会话不随映像导出。</p>
-      </template>
-      <p v-else class="hint">选择可信来源的映像包；FAT32 分片请选 <code>.cloudos.index</code>，无需逐个选择分片。</p>
-      <div class="portable-row">
-        <label for="portable-device">{{ importing ? "来源移动盘" : "目标移动盘" }}</label>
-        <button type="button" data-action="refresh-portable-devices" :disabled="controlsLocked || activity === 'scan'" @click="scan">刷新设备</button>
-      </div>
-      <select id="portable-device" :value="deviceId" :disabled="controlsLocked || activity === 'scan' || !devices.length" @change="selectDevice">
-        <option value="" disabled>请选择 U 盘或移动硬盘上的卷</option>
-        <option v-for="device in devices" :key="device.id" :value="device.id">{{ describePortableDevice(device) }}</option>
-      </select>
-      <p v-if="selectedDevice" class="hint">{{ importing ? "来源" : "目标" }}：{{ describePortableDevice(selectedDevice) }}</p>
-      <p v-else-if="!activity && !problem && !devices.length" class="hint">未发现可用的移动盘。接入设备后请刷新。</p>
-
-      <template v-if="importing && selectedDevice">
-        <label for="portable-file">选择映像包</label>
-        <select id="portable-file" :value="fileName" :disabled="controlsLocked || !files.length" @change="selectFile">
-          <option value="" disabled>请选择映像包文件</option>
-          <option v-for="entry in files" :key="entry.name" :value="entry.name">{{ entry.name }}（{{ formatPortableSize(entry.sizeBytes) }}）</option>
-        </select>
-        <p v-if="!activity && !problem && !files.length" class="hint">此卷没有找到系统映像包。</p>
-        <button type="button" data-action="preview-portable-image" :disabled="controlsLocked || !!activity || !fileName" @click="previewFile">预览映像</button>
-        <div v-if="preview" class="portable-preview">
-          <p>包内系统：{{ preview.systemId }} · 槽位：{{ preview.slots.join("、") }} · 默认启动：{{ preview.defaultSlot }} · 映像大小：{{ formatPortableSize(preview.sizeBytes) }}</p>
-          <p>安装到本机：{{ systemName }}（{{ systemId }}）。</p>
-          <p v-if="!preview.canInstall" class="error" role="alert">{{ preview.reason || "此映像包无法安装到所选系统。" }}</p>
-          <p v-else-if="updates.draft" class="error" role="alert">本机有未发布的更新草稿，不能直接覆盖。</p>
-          <template v-else>
-            <p v-if="dropsV1" class="warning">此映像包仅有 V0。继续安装将移除本机已发布的 V1。</p>
-            <p class="hint">导入将按预览结果更新本机的已发布映像及默认启动选择；不会改动个人数据盘或重启。</p>
+      <a-card size="small" :title="importing ? '来源移动盘' : '目标移动盘'" class="portable-card">
+        <template #extra>
+          <a-button size="small" data-action="refresh-portable-devices" :disabled="controlsLocked || activity === 'scan'" @click="scan">
+            <template #icon><ReloadOutlined /></template>
+            刷新设备
+          </a-button>
+        </template>
+        <a-space direction="vertical" :size="10" class="portable-stack">
+          <template v-if="!importing">
+            <p>来源：{{ systemName }}（{{ systemId }}） · 已发布槽位：{{ slots.join("、") }} · 默认启动：{{ updates.version }}</p>
+            <p class="hint">{{ updates.draft ? "有未发布的更新草稿，草稿不随映像导出。" : "没有未发布的更新草稿。" }}个人数据盘和普通会话不随映像导出。</p>
           </template>
-        </div>
-      </template>
+          <p v-else class="hint">选择可信来源的映像包；FAT32 分片请选 <code>.cloudos.index</code>，无需逐个选择分片。</p>
+          <label class="portable-label" for="portable-device">{{ importing ? "来源移动盘" : "目标移动盘" }}</label>
+          <select id="portable-device" class="portable-select" :value="deviceId" :disabled="controlsLocked || activity === 'scan' || !devices.length" @change="selectDevice">
+            <option value="" disabled>请选择 U 盘或移动硬盘上的卷</option>
+            <option v-for="device in devices" :key="device.id" :value="device.id">{{ describePortableDevice(device) }}</option>
+          </select>
+          <p v-if="selectedDevice" class="hint">{{ importing ? "来源" : "目标" }}：{{ describePortableDevice(selectedDevice) }}</p>
+          <p v-else-if="!activity && !problem && !devices.length" class="hint">未发现可用的移动盘。接入设备后请刷新。</p>
+        </a-space>
+      </a-card>
+
+      <a-card v-if="importing && selectedDevice" size="small" title="映像包" class="portable-card">
+        <a-space direction="vertical" :size="10" class="portable-stack">
+          <label class="portable-label" for="portable-file">选择映像包</label>
+          <select id="portable-file" class="portable-select" :value="fileName" :disabled="controlsLocked || !files.length" @change="selectFile">
+            <option value="" disabled>请选择映像包文件</option>
+            <option v-for="entry in files" :key="entry.name" :value="entry.name">{{ entry.name }}（{{ formatPortableSize(entry.sizeBytes) }}）</option>
+          </select>
+          <p v-if="!activity && !problem && !files.length" class="hint">此卷没有找到系统映像包。</p>
+          <div>
+            <a-button data-action="preview-portable-image" :disabled="controlsLocked || !!activity || !fileName" @click="previewFile">
+              <template #icon><EyeOutlined /></template>
+              预览映像
+            </a-button>
+          </div>
+          <div v-if="preview" class="portable-preview">
+            <p>包内系统：{{ preview.systemId }} · 槽位：{{ preview.slots.join("、") }} · 默认启动：{{ preview.defaultSlot }} · 映像大小：{{ formatPortableSize(preview.sizeBytes) }}</p>
+            <p>安装到本机：{{ systemName }}（{{ systemId }}）。</p>
+            <a-alert v-if="!preview.canInstall" type="error" show-icon :message="preview.reason || '此映像包无法安装到所选系统。'" />
+            <a-alert v-else-if="updates.draft" type="error" show-icon message="本机有未发布的更新草稿，不能直接覆盖。" />
+            <template v-else>
+              <p v-if="dropsV1" class="warning">此映像包仅有 V0。继续安装将移除本机已发布的 V1。</p>
+              <p class="hint">导入将按预览结果更新本机的已发布映像及默认启动选择；不会改动个人数据盘或重启。</p>
+            </template>
+          </div>
+        </a-space>
+      </a-card>
 
       <p v-if="updates.debugNoGrant" class="hint">核对来源和目标后，请在本机确认。</p>
       <p v-else class="hint">旧版运行时需要管理员在本机执行：<code>cloudos-image-authorize {{ systemId }} {{ action }}</code></p>
-      <p v-if="activity" class="hint" role="status">{{ activityText[activity] }}</p>
-      <p v-if="problem" class="error" role="alert">{{ problem }}</p>
-      <p v-if="notice" class="hint" role="status">{{ notice }}</p>
-      <button type="button" data-action="confirm-portable-transfer" :disabled="!canConfirm" @click="startTransfer">{{ importing ? "确认安装" : "确认导出" }}</button>
+      <a-typography-text v-if="activity" type="secondary" role="status">{{ activityText[activity] }}</a-typography-text>
+      <a-alert v-if="problem" type="error" show-icon :message="problem" />
+      <a-typography-text v-if="notice" type="secondary" role="status">{{ notice }}</a-typography-text>
+      <div>
+        <a-button type="primary" data-action="confirm-portable-transfer" :disabled="!canConfirm" @click="startTransfer">{{ importing ? "确认安装" : "确认导出" }}</a-button>
+      </div>
     </template>
 
     <template v-else-if="monitoring">
       <p class="hint">{{ selectedDevice ? describePortableDevice(selectedDevice) : "移动盘" }}{{ importing ? ` / ${fileName}` : "" }}。任务未结束前请勿拔出移动盘或关机。</p>
-      <div class="portable-preview">
-        <p id="portable-job-status" role="status">{{ verb }}中 · {{ phase }}{{ job?.message && !cancelMessage ? ` · ${job.message}` : "" }}</p>
-        <progress aria-labelledby="portable-job-status" :value.attr="byteProgress?.completedBytes" :max="byteProgress?.totalBytes ?? 1" />
-        <p v-if="byteProgress" class="hint">{{ numberFormat.format(byteProgress.completedBytes) }} / {{ numberFormat.format(byteProgress.totalBytes) }} 字节</p>
+      <a-card size="small" class="portable-card">
+        <div class="portable-preview">
+          <p id="portable-job-status" role="status">{{ verb }}中 · {{ phase }}{{ job?.message && !cancelMessage ? ` · ${job.message}` : "" }}</p>
+          <progress aria-labelledby="portable-job-status" :value.attr="byteProgress?.completedBytes" :max="byteProgress?.totalBytes ?? 1" />
+          <p v-if="byteProgress" class="hint">{{ numberFormat.format(byteProgress.completedBytes) }} / {{ numberFormat.format(byteProgress.totalBytes) }} 字节</p>
+        </div>
+      </a-card>
+      <a-alert v-if="pollProblem" type="error" show-icon :message="`无法查询任务：${pollProblem} 将继续重试。`" />
+      <a-alert v-if="cancelProblem" type="error" show-icon :message="`取消未确认：${cancelProblem}`" />
+      <a-typography-text v-if="cancelMessage" type="secondary" role="status">已请求取消 · {{ cancelMessage }}</a-typography-text>
+      <div>
+        <a-button danger data-action="cancel-portable-job" :disabled="cancelling || !!cancelMessage" :loading="cancelling" @click="cancelJob">{{ cancelling ? "正在请求取消…" : "取消任务" }}</a-button>
       </div>
-      <p v-if="pollProblem" class="error" role="alert">无法查询任务：{{ pollProblem }} 将继续重试。</p>
-      <p v-if="cancelProblem" class="error" role="alert">取消未确认：{{ cancelProblem }}</p>
-      <p v-if="cancelMessage" class="hint" role="status">已请求取消 · {{ cancelMessage }}</p>
-      <button type="button" data-action="cancel-portable-job" :disabled="cancelling || !!cancelMessage" @click="cancelJob">{{ cancelling ? "正在请求取消…" : "取消任务" }}</button>
     </template>
     <template v-else>
-      <p v-if="job?.state === 'done'" class="portable-preview" role="status">{{ importing ? "导入完成。下次启动无需连接移动盘。" : "导出完成，可安全拔出移动盘。" }}{{ job.message ? ` ${job.message}` : "" }}</p>
+      <p v-if="job?.state === 'done'" class="portable-done" role="status">{{ importing ? "导入完成。下次启动无需连接移动盘。" : "导出完成，可安全拔出移动盘。" }}{{ job.message ? ` ${job.message}` : "" }}</p>
       <p v-else-if="job?.state === 'cancelled'" class="hint" role="status">{{ verb }}已取消。{{ job.message }}</p>
-      <p v-else class="error" role="alert">{{ verb }}失败：{{ job?.message || "本机未报告失败原因。请重新检查映像和移动盘后再试。" }}</p>
+      <a-alert v-else type="error" show-icon :message="`${verb}失败：${job?.message || '本机未报告失败原因。请重新检查映像和移动盘后再试。'}`" />
     </template>
-    <button type="button" data-action="close-portable-transfer" :disabled="activity === 'start' || monitoring" @click="close">返回映像管理</button>
+    <div>
+      <a-button data-action="close-portable-transfer" :disabled="activity === 'start' || monitoring" @click="close">
+        <template #icon><ArrowLeftOutlined /></template>
+        返回映像管理
+      </a-button>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.portable-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; padding-top: 0.75rem; border-top: 1px solid var(--line); }
-h3, p { margin: 0; overflow-wrap: anywhere; }
-h3 { font-size: 1rem; }
-.hint { color: var(--muted); }
-.error, .warning { color: #9c2626; }
-.warning { font-weight: 650; }
-.portable-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
-.portable-preview { display: grid; gap: 0.25rem; padding: 0.75rem; border-radius: 0.5rem; background: #e8f3f8; }
-progress { width: 100%; accent-color: var(--accent); }
-button, select { min-height: 2.75rem; min-width: 0; padding: 0.5rem 0.75rem; border: 1px solid var(--line); border-radius: 0.5rem; color: inherit; background: #fff; font: inherit; }
-button:not(:disabled) { cursor: pointer; }
-button:disabled, select:disabled { opacity: 0.55; }
-:is(button, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.portable-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; border-radius: 8px; background: #f5f7fa; }
+.portable-title { margin: 0 !important; }
+p { margin: 0; overflow-wrap: anywhere; }
+.hint { color: rgba(0, 0, 0, 0.45); }
+.warning { color: #d46b08; font-weight: 600; }
+.portable-card { width: 100%; background: #fff; border-radius: 8px; }
+.portable-stack { display: flex; width: 100%; }
+.portable-label { color: rgba(0, 0, 0, 0.88); font-size: 14px; }
+.portable-select {
+  box-sizing: border-box; width: 100%; min-height: 32px; padding: 4px 11px;
+  border: 1px solid #d9d9d9; border-radius: 6px; background: #fff; color: rgba(0, 0, 0, 0.88);
+  font: inherit; line-height: 1.5715; transition: border-color 0.2s, box-shadow 0.2s;
+}
+.portable-select:hover { border-color: #4096ff; }
+.portable-select:focus-visible { outline: none; border-color: #1677ff; box-shadow: 0 0 0 2px rgba(5, 145, 255, 0.1); }
+.portable-select:disabled { color: rgba(0, 0, 0, 0.25); background: rgba(0, 0, 0, 0.04); cursor: not-allowed; }
+.portable-preview { display: grid; gap: 6px; padding: 12px; border-radius: 8px; background: #e6f4ff; border: 1px solid #91caff; }
+.portable-done { padding: 12px; border-radius: 8px; background: #f6ffed; border: 1px solid #b7eb8f; color: #389e0d; font-weight: 600; }
+progress { width: 100%; height: 8px; accent-color: #1677ff; }
 </style>

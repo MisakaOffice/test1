@@ -127,11 +127,16 @@ describe("CloudOS LAN transfer panel", () => {
   it("shows the latest V1 revision even when V0 is selected for boot", async () => {
     const runtime = { ...getCloudOSRuntime(), desktopStatus: async (systemId: string) => ({ ok: true as const, systemId,
       mode: "keep" as const, baseline: "", snapshots: [], ready: true, canSnapshot: false,
-      imageUpdates: { version: "V0" as const, previous: "V1" as const, draft: false, publishedRevision: 3, publishedReleaseId: "a".repeat(64) } }) };
+      imageUpdates: { version: "V0" as const, previous: "V1" as const, draft: true, publishedRevision: 3, publishedReleaseId: "a".repeat(64) } }) };
     const wrapper = mount(SimpleDesktop, { props: { runtime } });
     await flushPromises();
-    await wrapper.get("[data-action='image-settings']").trigger("click");
-    expect(wrapper.text()).toContain("V1 r3 · 最新已发布更新");
-    expect(wrapper.text()).toContain("V0 · 出厂母版 · 默认启动");
+    (wrapper.vm as unknown as { dialogSection: string; panelOpen: boolean }).dialogSection = "boot";
+    (wrapper.vm as unknown as { dialogSection: string; panelOpen: boolean }).panelOpen = true;
+    await flushPromises();
+    expect(wrapper.text()).toContain("还原至：V0");
+    (wrapper.vm as unknown as { mergeOpen: boolean }).mergeOpen = true;
+    await flushPromises();
+    expect(wrapper.get(".merge-versions").text()).toContain("V1 r3");
+    expect(wrapper.get(".merge-versions").text()).toContain("V1 r4（新的还原基线）");
   });
 });

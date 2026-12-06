@@ -101,6 +101,81 @@ func TestValidateInstalledSupportsRootAndNTFSDrivers(t *testing.T) {
 	}
 }
 
+func TestStandaloneCacheRequiresRegisteredRootAndMountedP4(t *testing.T) {
+	offline := strings.Replace(fixtureMountTable, `  {"id":33,"target":"/mnt/cloudos-wincache","source":"/dev/nvme0n1p4","fstype":"ntfs3","fsroot":"/","maj:min":"259:4","vfs-options":"rw,nosuid","fs-options":"rw,uid=0"},`+"\n", "", 1)
+	mounted := strings.Replace(fixtureMountTable, "rw,nosuid", "rw,nosuid,nodev", 1)
+	fuse := strings.Replace(strings.Replace(mounted, `"ntfs3"`, `"fuseblk"`, 1), `"259:4"`, `"0:42"`, 1)
+	for _, test := range []struct {
+		name, mounts string
+		wantError    bool
+	}{
+		{"verified-ntfs3", mounted, false},
+		{"installer-fuse-with-synthetic-number", fuse, false},
+		{"missing-p4-not-root-directory", offline, true},
+		{"foreign-root", strings.Replace(mounted, `"259:3"`, `"8:1"`, 1), true},
+		{"alternate-p4-mount", strings.Replace(fuse, `/mnt/cloudos-wincache`, `/run/other-cache`, 1), true},
+		{"overmounted-control", strings.Replace(mounted, `/mnt/optional-repo`, `/var/lib`, 1), true},
+		{"read-only-cache", strings.Replace(fuse, `rw,nosuid,nodev`, `ro,nosuid,nodev`, 1), true},
+		{"missing-nodev", fixtureMountTable, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			probe := installedFixture(fixtureBlocks, test.mounts)
+			devices, err := probe.blockDevices(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			disk, err := matchInstalledDisk(devices, fixtureIdentity, probe.block)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mounts, err := probe.mountTable(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := verifyStandaloneMounts(mounts, disk, probe, 29); (err != nil) != test.wantError {
+				t.Fatalf("unexpected mount verdict: %v", err)
+			}
+		})
+	}
+}
+
+func TestStandalonePartitionInventoryWithUnreportedParentUUID(t *testing.T) {
+	probe := installedFixture(fixtureBlocks, fixtureMountTable)
+	devices, err := probe.blockDevices(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := range devices[0].Children {
+		devices[0].Children[index].TableType = "gpt"
+	}
+	if _, err := matchInstalledDisk(standalonePartitionInventory(devices, fixtureIdentity), fixtureIdentity, probe.block); err != nil {
+		t.Fatal(err)
+	}
+	devices[0].Children[0].TableGUID = "aabbccdd-1111-2222-3333-444455556666"
+	if _, err := matchInstalledDisk(standalonePartitionInventory(devices, fixtureIdentity), fixtureIdentity, probe.block); err == nil {
+		t.Fatal("accepted a conflicting partition table identity")
+	}
+}
+
+func TestStandaloneRegistrationIsOnlyForUnprovisionedInstalls(t *testing.T) {
+	const registration = `{"protocol":1,"identity":{"diskGuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee0","espPartuuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee1","cloudPartuuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee3","cachePartuuid":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeee4"},"cloud_boot":"0001","windows_boot":""}`
+	if got, err := parseStandaloneRegistration([]byte(registration)); err != nil || got != fixtureIdentity {
+		t.Fatalf("installer registration was not recognized: %+v (%v)", got, err)
+	}
+	for _, raw := range []string{
+		strings.Replace(registration, `"windows_boot":""`, `"windows_boot":"0002"`, 1),
+		strings.Replace(registration, `"cloud_boot":"0001"`, `"cloud_boot":"garbage"`, 1),
+		strings.Replace(registration, `"protocol":1`, `"protocol":1,"Protocol":1`, 1),
+		strings.Replace(registration, `"windows_boot":""`, `"windows_boot":"","bindings":[]`, 1),
+		strings.Replace(registration, `"windows_boot":""`, `"windows_boot":null`, 1),
+		registration + `{}`,
+	} {
+		if got, err := parseStandaloneRegistration([]byte(raw)); err == nil {
+			t.Errorf("unexpected registration accepted: %+v from %s", got, raw)
+		}
+	}
+}
+
 func blocksWithInheritedGPT() string {
 	return strings.ReplaceAll(fixtureBlocks, `,"ro":false,"parttype":`,
 		`,"ro":false,"pttype":"gpt","ptuuid":"`+fixtureIdentity.DiskGUID+`","parttype":`)
