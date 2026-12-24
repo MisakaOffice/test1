@@ -72,22 +72,25 @@ func TestPruneStagedLinuxBootKeepsOnlyCurrentInstance(t *testing.T) {
 	defer root.Close()
 	keep := strings.Repeat("a", 32)
 	stale := strings.Repeat("b", 32)
-	for _, id := range []string{keep, stale} {
-		if err := root.MkdirAll("EFI/CloudOS/Instances/"+id+"/linux", 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := writeESPFileAtomic(root, "EFI/CloudOS/Instances/"+id+"/linux/kernel", []byte(id)); err != nil {
+	current := "EFI/CloudOS/Instances/" + keep + "/linux/v0-restore"
+	oldVariant := "EFI/CloudOS/Instances/" + keep + "/linux/v1-persist"
+	staleDir := "EFI/CloudOS/Instances/" + stale + "/linux/v0-restore"
+	for path, data := range map[string]string{current: keep, oldVariant: "old", staleDir: stale} {
+		if err := writeESPFileAtomic(root, path+"/kernel", []byte(data)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if err := root.MkdirAll("EFI/CloudOS/Instances/notes", 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := pruneStagedLinuxBoot(root, keep); err != nil {
+	if err := pruneStagedLinuxBoot(root, keep, "v0", "restore"); err != nil {
 		t.Fatal(err)
 	}
-	if data, err := root.ReadFile("EFI/CloudOS/Instances/" + keep + "/linux/kernel"); err != nil || string(data) != keep {
+	if data, err := root.ReadFile(current + "/kernel"); err != nil || string(data) != keep {
 		t.Fatalf("current kernel data=%q err=%v", data, err)
+	}
+	if _, err := root.Lstat(oldVariant); !os.IsNotExist(err) {
+		t.Fatalf("stale Linux boot variant remains: %v", err)
 	}
 	if _, err := root.Lstat("EFI/CloudOS/Instances/" + stale + "/linux"); !os.IsNotExist(err) {
 		t.Fatalf("stale Linux boot files remain: %v", err)
@@ -105,8 +108,11 @@ func TestDefaultBootFileUpdateAndClearRemoveStagedLinuxFiles(t *testing.T) {
 	defer root.Close()
 	keep := strings.Repeat("a", 32)
 	stale := strings.Repeat("b", 32)
-	for _, id := range []string{keep, stale} {
-		if err := root.MkdirAll("EFI/CloudOS/Instances/"+id+"/linux", 0700); err != nil {
+	current := "EFI/CloudOS/Instances/" + keep + "/linux/v0-restore"
+	oldVariant := "EFI/CloudOS/Instances/" + keep + "/linux/v1-persist"
+	staleDir := "EFI/CloudOS/Instances/" + stale + "/linux/v0-restore"
+	for _, path := range []string{current, oldVariant, staleDir} {
+		if err := root.MkdirAll(path, 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -120,8 +126,11 @@ func TestDefaultBootFileUpdateAndClearRemoveStagedLinuxFiles(t *testing.T) {
 	if data, err := root.ReadFile(defaultboot.ConfRelativePath); err != nil || string(data) != "config" {
 		t.Fatalf("config=%q err=%v", data, err)
 	}
-	if _, err := root.Lstat("EFI/CloudOS/Instances/" + keep + "/linux"); err != nil {
+	if _, err := root.Lstat(current); err != nil {
 		t.Fatalf("current staged files removed: %v", err)
+	}
+	if _, err := root.Lstat(oldVariant); !os.IsNotExist(err) {
+		t.Fatalf("old staged variant remains: %v", err)
 	}
 	if _, err := root.Lstat("EFI/CloudOS/Instances/" + stale + "/linux"); !os.IsNotExist(err) {
 		t.Fatalf("stale staged files remain: %v", err)
@@ -134,6 +143,28 @@ func TestDefaultBootFileUpdateAndClearRemoveStagedLinuxFiles(t *testing.T) {
 	}
 	if _, err := root.Lstat("EFI/CloudOS/Instances/" + keep + "/linux"); !os.IsNotExist(err) {
 		t.Fatalf("staged files remain after clear: %v", err)
+	}
+}
+
+func TestStagedLinuxBootDirectorySeparatesSlotAndMode(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	first, err := stagedLinuxBootDirectory(id, "v0", "restore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := stagedLinuxBootDirectory(id, "v1", "restore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	third, err := stagedLinuxBootDirectory(id, "v1", "persist")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second || second == third || first == third {
+		t.Fatalf("staged directories overlap: %q %q %q", first, second, third)
+	}
+	if _, err := stagedLinuxBootDirectory(id, "../v0", "restore"); err == nil {
+		t.Fatal("invalid slot was accepted")
 	}
 }
 

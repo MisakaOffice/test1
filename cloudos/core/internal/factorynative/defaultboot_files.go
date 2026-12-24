@@ -137,7 +137,7 @@ func writeDefaultBootFiles(root *os.Root, cfg defaultboot.Config, data []byte) e
 	if cfg.Kind == defaultboot.KindLinux {
 		keep = cfg.InstanceID
 	}
-	return pruneStagedLinuxBoot(root, keep)
+	return pruneStagedLinuxBoot(root, keep, cfg.Slot, string(cfg.Mode))
 }
 
 func removeESPFile(root *os.Root, name string) error {
@@ -151,11 +151,19 @@ func clearDefaultBootFiles(root *os.Root) error {
 	return errors.Join(
 		removeESPFile(root, defaultboot.ConfRelativePath),
 		removeESPFile(root, defaultboot.EnvRelativePath),
-		pruneStagedLinuxBoot(root, ""),
+		pruneStagedLinuxBoot(root, "", "", ""),
 	)
 }
 
-func pruneStagedLinuxBoot(root *os.Root, keepInstanceID string) error {
+func stagedLinuxBootDirectory(instanceID, slot, mode string) (string, error) {
+	if !p3InstanceID.MatchString(instanceID) || strings.Trim(instanceID, "0") == "" ||
+		(slot != "v0" && slot != "v1") || (mode != "restore" && mode != "persist") {
+		return "", errors.New("无效的 Linux 暂存启动参数")
+	}
+	return "EFI/CloudOS/Instances/" + instanceID + "/linux/" + slot + "-" + mode, nil
+}
+
+func pruneStagedLinuxBoot(root *os.Root, keepInstanceID, keepSlot, keepMode string) error {
 	directory, err := root.OpenFile("EFI/CloudOS/Instances", os.O_RDONLY, 0)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -168,12 +176,48 @@ func pruneStagedLinuxBoot(root *os.Root, keepInstanceID string) error {
 	if err != nil {
 		return err
 	}
+	keepVariant := ""
+	if keepInstanceID != "" {
+		if keepSlot == "" && keepMode == "" {
+			keepVariant = ""
+		} else if keepSlot != "" || keepMode != "" {
+			keepDirectory, err := stagedLinuxBootDirectory(keepInstanceID, keepSlot, keepMode)
+			if err != nil {
+				return err
+			}
+			keepVariant = path.Base(keepDirectory)
+		}
+	}
 	for _, entry := range entries {
-		if !entry.IsDir() || entry.Name() == keepInstanceID || !p3InstanceID.MatchString(entry.Name()) || strings.Trim(entry.Name(), "0") == "" {
+		if !entry.IsDir() || !p3InstanceID.MatchString(entry.Name()) || strings.Trim(entry.Name(), "0") == "" {
 			continue
 		}
-		if err := root.RemoveAll(path.Join("EFI/CloudOS/Instances", entry.Name(), "linux")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		instanceLinux := path.Join("EFI/CloudOS/Instances", entry.Name(), "linux")
+		if entry.Name() != keepInstanceID || keepVariant == "" {
+			if err := root.RemoveAll(instanceLinux); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			continue
+		}
+		variantDir, err := root.OpenFile(instanceLinux, os.O_RDONLY, 0)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
 			return err
+		}
+		variants, readErr := variantDir.ReadDir(-1)
+		closeErr := variantDir.Close()
+		if readErr != nil || closeErr != nil {
+			return errors.Join(readErr, closeErr)
+		}
+		for _, variant := range variants {
+			if variant.Name() == keepVariant && variant.IsDir() {
+				continue
+			}
+			if err := root.RemoveAll(path.Join(instanceLinux, variant.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
 		}
 	}
 	return nil

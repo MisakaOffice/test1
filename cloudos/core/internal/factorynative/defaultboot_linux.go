@@ -297,8 +297,11 @@ func copyPoolFileToESP(p3Root *os.Root, srcName string, espRoot *os.Root, dstNam
 	return espRoot.Rename(tmp, dstName)
 }
 
-func stageLinuxEFIBoot(espRoot, p3Root *os.Root, instanceID, slot string) error {
-	destDir := "EFI/CloudOS/Instances/" + instanceID + "/linux"
+func stageLinuxEFIBoot(espRoot, p3Root *os.Root, instanceID, slot, mode string) error {
+	destDir, err := stagedLinuxBootDirectory(instanceID, slot, mode)
+	if err != nil {
+		return err
+	}
 	if err := espRoot.MkdirAll(destDir, 0700); err != nil {
 		return err
 	}
@@ -438,7 +441,7 @@ func SetDefaultBoot(ctx context.Context, instanceID, kind string) (DefaultBootSt
 				Cmdline: linuxBootCmdline(identity.CloudPARTUUID, instanceID, slot, mode),
 			}
 			return withBootESPWrite(ctx, func(espRoot *os.Root) error {
-				if err := stageLinuxEFIBoot(espRoot, p3Root, cfg.InstanceID, cfg.Slot); err != nil {
+				if err := stageLinuxEFIBoot(espRoot, p3Root, cfg.InstanceID, cfg.Slot, string(cfg.Mode)); err != nil {
 					return err
 				}
 				if err := writeDefaultBoot(espRoot, cfg); err != nil {
@@ -551,7 +554,7 @@ func RefreshDefaultBootForLinux(ctx context.Context, instanceID string) error {
 				Mode: defaultboot.Mode(mode), TimeoutMS: defaultboot.DefaultTimeoutMS, Label: defaultBootLabel(row.Name),
 				Cmdline: linuxBootCmdline(identity.CloudPARTUUID, instanceID, slot, mode),
 			}
-			if err := stageLinuxEFIBoot(espRoot, p3Root, cfg.InstanceID, cfg.Slot); err != nil {
+			if err := stageLinuxEFIBoot(espRoot, p3Root, cfg.InstanceID, cfg.Slot, string(cfg.Mode)); err != nil {
 				return err
 			}
 			return writeDefaultBoot(espRoot, cfg)

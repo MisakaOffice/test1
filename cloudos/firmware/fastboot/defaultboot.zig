@@ -453,7 +453,7 @@ fn run() !LaunchOutcome {
                 var start_line: [160]u8 = undefined;
                 const start_text = std.fmt.bufPrint(&start_line, "正在启动 {s}...", .{conf.label}) catch "正在启动 Linux...";
                 statusLine(start_text, palette.status);
-                linuxstub.boot(root, prefix, conf.instance, conf.cmdline) catch |err| {
+                linuxstub.boot(root, prefix, &conf) catch |err| {
                     logRoot(root, "run: linux direct boot failed");
                     logRoot(root, @errorName(err));
                 };

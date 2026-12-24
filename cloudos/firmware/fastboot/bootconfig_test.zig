@@ -37,6 +37,11 @@ test "render and parse default boot configuration" {
     try std.testing.expect(parsed_linux.kind == .linux);
     var menu_buffer: [96]u8 = undefined;
     try std.testing.expectEqualStrings("cloudos-linux-" ++ instance_hex ++ "-v0-restore", try bc.linuxMenuId(&parsed_linux, &menu_buffer));
+    var staged_buffer: [128]u8 = undefined;
+    try std.testing.expectEqualStrings(
+        "\\EFI\\CloudOS\\Instances\\" ++ instance_hex ++ "\\linux\\v0-restore\\kernel",
+        try bc.linuxStagedFile(&parsed_linux, "kernel", &staged_buffer),
+    );
 }
 
 test "reject tampered or invalid configuration" {

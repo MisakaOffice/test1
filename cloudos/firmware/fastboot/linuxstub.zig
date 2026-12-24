@@ -1,5 +1,6 @@
 const std = @import("std");
 const efi = std.os.uefi;
+const bc = @import("bootconfig.zig");
 const io = @import("probe.zig");
 
 const LoadFile2 = extern struct {
@@ -45,14 +46,14 @@ fn loadFile2Read(_: *LoadFile2, _: *const efi.protocol.DevicePath, _: bool, buff
     return .success;
 }
 
-pub fn boot(root: *efi.protocol.File, prefix: []const u8, instance_id: [32]u8, cmdline: []const u8) !void {
-    if (cmdline.len == 0) return error.NoCmdline;
+pub fn boot(root: *efi.protocol.File, prefix: []const u8, config: *const bc.Config) !void {
+    if (config.cmdline.len == 0) return error.NoCmdline;
     const boot_services = efi.system_table.boot_services.?;
 
     var kernel_buffer: [128]u8 = undefined;
-    const kernel_path = try std.fmt.bufPrint(&kernel_buffer, "\\EFI\\CloudOS\\Instances\\{s}\\linux\\kernel", .{instance_id[0..]});
+    const kernel_path = try bc.linuxStagedFile(config, "kernel", &kernel_buffer);
     var initrd_buffer: [128]u8 = undefined;
-    const initrd_path = try std.fmt.bufPrint(&initrd_buffer, "\\EFI\\CloudOS\\Instances\\{s}\\linux\\initrd", .{instance_id[0..]});
+    const initrd_path = try bc.linuxStagedFile(config, "initrd", &initrd_buffer);
 
     const initrd_name = try std.unicode.utf8ToUtf16LeAllocZ(efi.pool_allocator, initrd_path);
     defer efi.pool_allocator.free(initrd_name);
@@ -95,7 +96,7 @@ pub fn boot(root: *efi.protocol.File, prefix: []const u8, instance_id: [32]u8, c
     const target = try io.filePath(prefix, kernel_name, &path_buffer);
     const image = try boot_services.loadImage(false, efi.handle, .{ .device_path = target });
     const loaded = try boot_services.handleProtocol(efi.protocol.LoadedImage, image) orelse return error.NoLoadedImage;
-    const options = try std.unicode.utf8ToUtf16LeAllocZ(efi.pool_allocator, cmdline);
+    const options = try std.unicode.utf8ToUtf16LeAllocZ(efi.pool_allocator, config.cmdline);
     loaded.load_options = @ptrCast(options.ptr);
     loaded.load_options_size = @intCast((options.len + 1) * 2);
     _ = boot_services.startImage(image) catch |err| {

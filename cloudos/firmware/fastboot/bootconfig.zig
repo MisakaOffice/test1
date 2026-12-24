@@ -190,6 +190,13 @@ pub fn linuxMenuId(config: *const Config, output: *[96]u8) ![]const u8 {
     return std.fmt.bufPrint(output, "cloudos-linux-{s}-{s}-{s}", .{ config.instance[0..], slot, mode });
 }
 
+pub fn linuxStagedFile(config: *const Config, leaf: []const u8, output: []u8) ![]const u8 {
+    if (config.kind != .linux or leaf.len == 0) return error.InvalidKind;
+    const slot = if (config.slot == .v0) "v0" else "v1";
+    const mode = if (config.mode == .restore) "restore" else "persist";
+    return std.fmt.bufPrint(output, "\\EFI\\CloudOS\\Instances\\{s}\\linux\\{s}-{s}\\{s}", .{ config.instance[0..], slot, mode, leaf });
+}
+
 pub fn writeEnv(buffer: *[1024]u8, key: []const u8, value: []const u8) bool {
     if (key.len == 0 or value.len == 0) return false;
     const total = env_header.len + key.len + 1 + value.len + 1;
@@ -235,4 +242,3 @@ pub fn envRead(buffer: *const [1024]u8, key: []const u8, output: []u8) ?[]const 
     }
     return null;
 }
-
