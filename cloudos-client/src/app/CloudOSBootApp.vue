@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, shallowRef } from "vue";
 import { Button as AButton, Card as ACard, ConfigProvider as AConfigProvider, Space as ASpace, Spin as ASpin } from "ant-design-vue";
-import { DatabaseOutlined, DownloadOutlined, HddOutlined, ReloadOutlined } from "@ant-design/icons-vue";
+import { DatabaseOutlined, DownloadOutlined, HddOutlined, InfoCircleOutlined, ReloadOutlined } from "@ant-design/icons-vue";
 import { maintenanceError, readMaintenanceStatus } from "../adapters/maintenance";
 import type { MaintenanceStatus } from "../contracts/maintenance";
 import LiveInstallPanel from "../features/live/LiveInstallPanel.vue";
@@ -9,6 +9,7 @@ import LiveCapturePanel from "../features/live/LiveCapturePanel.vue";
 import SimpleDesktop from "./SimpleDesktop.vue";
 import CacheRepairNotice from "../features/boot/CacheRepairNotice.vue";
 import StorageCapacityPanel from "../features/storage/StorageCapacityPanel.vue";
+import AboutDialog from "../features/about/AboutDialog.vue";
 import { getCloudOSRuntime } from "../adapters/runtime";
 
 const runtime = getCloudOSRuntime();
@@ -17,6 +18,7 @@ const checking = ref(false);
 const error = ref("");
 const showInstall = ref(false);
 const showCapture = ref(false);
+const showAbout = ref(false);
 
 async function refresh(): Promise<void> {
   if (checking.value) return;
@@ -41,15 +43,17 @@ onMounted(refresh);
 
 <template>
   <a-config-provider :auto-insert-space-in-button="false" :theme="{ token: { colorBgLayout: '#f5f7fa', borderRadius: 8 } }">
+  <a-space class="maintenance-toolbar">
+    <a-button v-if="status?.environment === 'installed' && status.capabilities.includes('storage-preview')" class="maintenance-storage-link" @click="showStorage = true"><template #icon><DatabaseOutlined /></template>存储管理</a-button>
+    <a-button class="about-entry-link" @click="showAbout = true"><template #icon><InfoCircleOutlined /></template>关于</a-button>
+  </a-space>
+  <AboutDialog v-if="showAbout" open @update:open="showAbout = $event" />
   <template v-if="status?.environment === 'installed'">
     <StorageCapacityPanel v-if="showStorage" @close="showStorage = false" />
     <main v-else-if="status.capabilities.includes('pool-cache-repair')" class="maintenance-screen">
       <a-card class="maintenance-card" :bordered="false"><CacheRepairNotice /></a-card>
     </main>
     <template v-else><SimpleDesktop :capabilities="status.capabilities" :runtime="runtime" :p3-start="status.capabilities.includes('pool-p3-check') && status.capabilities.includes('pool-p3-start')" :p3-manage="status.capabilities.includes('pool-p3-layers')" :win-start="status.capabilities.includes('pool-win-check') && status.capabilities.includes('pool-win-start')" :can-datadisk="status.capabilities.includes('pool-datadisk-list')" :list-imports="status.capabilities.includes('pool-inventory')" :can-inspect="status.capabilities.includes('pool-inspect')" :can-deploy="status.capabilities.includes('pool-deploy-boot')" :can-add="status.capabilities.includes('pool-add')" :can-rename="status.capabilities.includes('pool-rename')" :can-delete="status.capabilities.includes('pool-delete')" :can-rename-system="status.capabilities.includes('factory-rename')" :can-recover="status.capabilities.includes('pool-recover')" :initial-system-id="selectedStartupId" @selected="selectedStartupId = $event" />
-      <a-space class="maintenance-toolbar">
-        <a-button v-if="status.capabilities.includes('storage-preview')" class="maintenance-storage-link" @click="showStorage = true"><template #icon><DatabaseOutlined /></template>存储管理</a-button>
-      </a-space>
     </template>
   </template>
   <main v-else class="maintenance-screen">

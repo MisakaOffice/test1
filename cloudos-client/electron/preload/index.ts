@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
+import { OPEN_DEVELOPER_CHANNEL } from "../../src/contracts/about";
 import { CLOUDOS_LAN_IPC_CHANNELS } from "../cloudos-ipc";
 import type { CloudOSLanRuntimeApi } from "../../src/contracts/lan-types";
 import {
@@ -160,6 +161,7 @@ const modes = process.argv.filter(argument => argument.startsWith("--cloudos-ui-
 if (modes.length === 1 && modes[0] === "--cloudos-ui-mode=boot-selector") {
   contextBridge.exposeInMainWorld("cloudos", cloudOS);
   contextBridge.exposeInMainWorld("cloudosMaintenance", {
-    request: (operation: string, args: unknown = {}) => ipcRenderer.invoke("cloudos:maintenance", operation, args)
+    request: (operation: string, args: unknown = {}) => ipcRenderer.invoke("cloudos:maintenance", operation, args),
+    openDeveloper: (url: string) => ipcRenderer.invoke(OPEN_DEVELOPER_CHANNEL, url)
   });
 }

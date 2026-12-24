@@ -4,6 +4,7 @@ declare global {
   interface Window {
     cloudosMaintenance?: {
       request(op: MaintenanceOperation, args: Record<string, unknown>): Promise<MaintenanceReply>;
+      openDeveloper?(url: string): Promise<unknown>;
     };
   }
 }

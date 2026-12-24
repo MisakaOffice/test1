@@ -33,6 +33,7 @@ var toolIcons = map[string]*ui.SVG{
 	"notify":          outline("M3 10h4l13-6v16L7 14H3zM7 10v4l2 7H6l-2-7M22 10v4"),
 	"assist":          outline("M2 3h20v13h-8M10 16H2zM6 20h5M11 10l10 4-4 2 3 4-2 1-3-4-2 3z"),
 	"refresh":         outline("M3 5v6h6M21 19v-6h-6M3 11a9 9 0 0 1 17-3M21 13a9 9 0 0 1-17 3"),
+	"about":           outline("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v5M12 7v1"),
 	"logs":            outline("M5 3h10l4 4v14H5zM9 9h3M9 13h6M9 17h6"),
 	"more":            outline("M5 12h.01M12 12h.01M19 12h.01"),
 	"down":            outline("M6 9l6 6 6-6"),

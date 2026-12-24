@@ -40,6 +40,8 @@ def compile_go(stage, product, target, version=None):
         flags = "-s -w -buildid="
         if product == 'guestool' and version:
             flags += f' -X clouddesktop/guestool/internal/inventory.Version={version}'
+        if product == 'cluster' and version:
+            flags += f' -X main.version={version}'
         if desktop and target == "windows":
             flags += " -H=windowsgui"
         modfile = stage / f"{name}.mod"

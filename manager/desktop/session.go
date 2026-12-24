@@ -71,6 +71,8 @@ type desktop struct {
 	pairCode                      fleet.PairCode
 	pairTarget                    fleet.PairRequest
 	showCode                      bool
+	showAbout                     bool
+	aboutError                    string
 	confirm, detail               bool
 	validation                    string
 	rows, history                 ui.ListState

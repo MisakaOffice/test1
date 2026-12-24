@@ -91,6 +91,11 @@ class PackagingTests(unittest.TestCase):
             build.compile_go(Path(folder), 'guestool', 'linux', '1.2.0')
             self.assertIn('clouddesktop/guestool/internal/inventory.Version=1.2.0', ' '.join(map(str, run.call_args_list[0].args[0])))
 
+    def test_cluster_reports_release_version(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(build.subprocess, 'run') as run:
+            build.compile_go(Path(folder), 'cluster', 'linux', '1.2.0')
+            self.assertIn('-X main.version=1.2.0', ' '.join(map(str, run.call_args_list[0].args[0])))
+
     def test_linux_payloads(self):
         for product, daemon, control in [("cluster", "cluster-server", "clusterctl"),
                                          ("guestool", "guestool-linux", "guestoolctl")]:

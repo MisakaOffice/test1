@@ -1,6 +1,7 @@
-import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { OPEN_DEVELOPER_CHANNEL, isDeveloperURL } from "../../src/contracts/about";
 import { CLOUDOS_IPC_CHANNELS } from "../cloudos-ipc";
 import type { CloudOSLayerRequest, CloudOSOperationFailure } from "../../src/contracts/types";
 import { cloudOSRuntime, invalidImportMediaRequest, invalidLayerRequest, runCloudOSLayerCommand } from "./cloudos-runtime";
@@ -130,6 +131,13 @@ export function registerCloudOSIpcHandlers(): void {
   handle(CLOUDOS_IPC_CHANNELS.layerBootPlan, (_event, ...args) =>
     args.length === 1 ? runCloudOSLayerCommand("layer-boot-plan", args[0]) : invalidLayerRequest());
   handle(CLOUDOS_IPC_CHANNELS.collectDiagnostics, () => cloudOSRuntime.collectDiagnostics());
+  handle(OPEN_DEVELOPER_CHANNEL, async (_event, ...args) => {
+    if (args.length !== 1 || !isDeveloperURL(args[0])) {
+      return { ok: false, errorCode: "invalid-request", message: "不支持的外部链接。" };
+    }
+    await shell.openExternal(args[0]);
+    return { ok: true };
+  });
   handle(CLOUDOS_IPC_CHANNELS.shutdown, (event) => write(event, () => cloudOSRuntime.shutdown()));
 }
 

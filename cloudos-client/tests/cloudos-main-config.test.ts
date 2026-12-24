@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
-import { app, BrowserWindow, contextBridge, dialog, ipcMain, ipcRenderer } from "electron";
+import { app, BrowserWindow, contextBridge, dialog, ipcMain, ipcRenderer, shell } from "electron";
 import type { CloudOSRuntimeApi } from "../src/contracts/types";
 
 const { execRuntimeFile } = vi.hoisted(() => {
@@ -24,6 +24,7 @@ vi.mock("electron", () => ({
   },
   BrowserWindow: Object.assign(vi.fn(), { fromWebContents: vi.fn(() => null), getAllWindows: () => [] }),
   dialog: { showOpenDialog: vi.fn(), showMessageBox: vi.fn() },
+  shell: { openExternal: vi.fn(async () => undefined) },
   contextBridge: { exposeInMainWorld: vi.fn() },
   ipcRenderer: { invoke: vi.fn() },
   ipcMain: {
@@ -667,5 +668,29 @@ describe("CloudOS Electron main configuration", () => {
     expect(isAllowedCloudOSNavigation("file:///elsewhere.html")).toBe(false);
     expect(isAllowedCloudOSNavigation("https://example.com")).toBe(false);
     expect(isAllowedCloudOSNavigation("http://localhost:5173/")).toBe(false);
+  });
+
+  it("opens only whitelisted developer links via system browser", async () => {
+    connectIpc();
+    await expect(ipcRenderer.invoke("cloudos:open-developer", "https://github.com/JiuXIa2025")).resolves.toEqual({ ok: true });
+    await expect(ipcRenderer.invoke("cloudos:open-developer", "https://github.com/MatrixClass")).resolves.toEqual({ ok: true });
+    expect(vi.mocked(shell.openExternal).mock.calls).toEqual([
+      ["https://github.com/JiuXIa2025"],
+      ["https://github.com/MatrixClass"]
+    ]);
+
+    for (const args of [
+      ["https://github.com/other"],
+      ["https://github.com/JiuXIa2025/"],
+      ["http://github.com/JiuXIa2025"],
+      [],
+      ["https://github.com/JiuXIa2025", "extra"],
+      [42]
+    ]) {
+      await expect(ipcRenderer.invoke("cloudos:open-developer", ...args)).resolves.toMatchObject({
+        ok: false, errorCode: "invalid-request"
+      });
+    }
+    expect(vi.mocked(shell.openExternal)).toHaveBeenCalledTimes(2);
   });
 });

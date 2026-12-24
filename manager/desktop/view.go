@@ -144,6 +144,9 @@ func (app *desktop) view(ctx *ui.Context) {
 			if app.busy {
 				state, color = "处理中…", theme.Accent
 			}
+			if kit.Button(ctx.Key("open-about"), "关于").Height(28).PaddingX(10).Clicked() {
+				app.showAbout, app.aboutError = true, ""
+			}
 			ui.Box(ctx).Size(7, 7).Radius(4).Background(color)
 			ui.Text(ctx, state).FontSize(12).TextColor(theme.TextMuted)
 		})
@@ -201,6 +204,7 @@ func (app *desktop) view(ctx *ui.Context) {
 	app.dialog(ctx)
 	app.lanDialog(ctx)
 	app.network.dialog(ctx, app)
+	app.aboutDialog(ctx)
 }
 
 func stamp(when time.Time) string {
