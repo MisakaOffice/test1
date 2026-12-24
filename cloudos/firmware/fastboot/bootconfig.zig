@@ -69,6 +69,7 @@ fn validCmdline(text: []const u8) bool {
 
 pub fn parse(text: []const u8) ParseError!Config {
     if (text.len < 32 or text.len > 2048) return error.InvalidFormat;
+    var version_seen = false;
     var kind: ?Kind = null;
     var instance: ?[32]u8 = null;
     var pool: ?[32]u8 = null;
@@ -98,6 +99,8 @@ pub fn parse(text: []const u8) ParseError!Config {
             const value = line[separator + 1 ..];
             if (key.len == 0 or value.len == 0) return error.InvalidFormat;
             if (std.mem.eql(u8, key, "version")) {
+                if (version_seen) return error.DuplicateKey;
+                version_seen = true;
                 if (!std.mem.eql(u8, value, "1")) return error.InvalidValue;
             } else if (std.mem.eql(u8, key, "kind")) {
                 if (kind != null) return error.DuplicateKey;
@@ -139,6 +142,7 @@ pub fn parse(text: []const u8) ParseError!Config {
         pos = if (end < text.len) end + 1 else text.len;
     }
     if (checksum == null) return error.MissingChecksum;
+    if (!version_seen) return error.MissingField;
     const resolved_kind = kind orelse return error.MissingField;
     const resolved_mode = mode orelse return error.MissingField;
     const resolved_slot = slot orelse return error.MissingField;
@@ -165,17 +169,31 @@ pub fn parse(text: []const u8) ParseError!Config {
 
 pub fn render(config: Config, label: []const u8, output: []u8) ParseError![]u8 {
     if (!validLabel(label)) return error.InvalidValue;
+    if (parseID(config.instance[0..]) == null or !nonzero(&config.instance)) return error.InvalidValue;
+    if (parseID(config.pool[0..]) == null) return error.InvalidValue;
+    const timeout = if (config.timeout_ms == 0) 3000 else config.timeout_ms;
+    if (timeout < 100 or timeout > 10000) return error.InvalidValue;
+    if (config.kind == .windows) {
+        if (parseID(config.pool[0..]) == null or !nonzero(&config.pool) or config.mode != .persist or config.cmdline.len != 0) return error.InvalidValue;
+    } else if (config.cmdline.len > 0 and !validCmdline(config.cmdline)) {
+        return error.InvalidValue;
+    }
     const kind = if (config.kind == .windows) "windows" else "linux";
     const slot = if (config.kind == .windows) (if (config.slot == .v0) "V0" else "V1") else (if (config.slot == .v0) "v0" else "v1");
     const mode = if (config.mode == .restore) "restore" else "persist";
     const body = std.fmt.bufPrint(output, "version=1\nkind={s}\ninstance={s}\npool={s}\nslot={s}\nmode={s}\ntimeout_ms={d}\nlabel={s}\n", .{
-        kind, config.instance[0..], config.pool[0..], slot, mode, config.timeout_ms, label,
+        kind, config.instance[0..], config.pool[0..], slot, mode, timeout, label,
     }) catch return error.InvalidFormat;
+    var length = body.len;
+    if (config.kind == .linux and config.cmdline.len > 0) {
+        const cmdline = std.fmt.bufPrint(output[length..], "cmdline={s}\n", .{config.cmdline}) catch return error.InvalidFormat;
+        length += cmdline.len;
+    }
     var digest: [32]u8 = undefined;
-    Sha256.hash(body, &digest, .{});
+    Sha256.hash(output[0..length], &digest, .{});
     const check = std.fmt.bytesToHex(digest, .lower);
-    const tail = std.fmt.bufPrint(output[body.len..], "check={s}\n", .{check}) catch return error.InvalidFormat;
-    return output[0 .. body.len + tail.len];
+    const tail = std.fmt.bufPrint(output[length..], "check={s}\n", .{check}) catch return error.InvalidFormat;
+    return output[0 .. length + tail.len];
 }
 
 pub fn windowsLoaderPath(config: *const Config, output: []u8) ![]const u8 {

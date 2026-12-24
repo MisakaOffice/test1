@@ -17,6 +17,16 @@ fn sample(comptime kind: []const u8) bc.Config {
     };
 }
 
+fn signed(body: []const u8, output: []u8) ![]u8 {
+    if (body.len + 71 > output.len) return error.NoSpaceLeft;
+    @memcpy(output[0..body.len], body);
+    var digest: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(body, &digest, .{});
+    const check = std.fmt.bytesToHex(digest, .lower);
+    const tail = try std.fmt.bufPrint(output[body.len..], "check={s}\n", .{check});
+    return output[0 .. body.len + tail.len];
+}
+
 test "render and parse default boot configuration" {
     var output: [512]u8 = undefined;
     const windows = try bc.render(sample("windows"), "Windows 10", &output);
@@ -32,9 +42,11 @@ test "render and parse default boot configuration" {
     var linux_config = sample("linux");
     linux_config.mode = .restore;
     linux_config.slot = .v0;
+    linux_config.cmdline = "boot=cloudos root=cloudos cloudos.slot=v0 cloudos.mode=restore ro";
     const linux = try bc.render(linux_config, "Debian", &output);
     const parsed_linux = try bc.parse(linux);
     try std.testing.expect(parsed_linux.kind == .linux);
+    try std.testing.expectEqualStrings(linux_config.cmdline, parsed_linux.cmdline);
     var menu_buffer: [96]u8 = undefined;
     try std.testing.expectEqualStrings("cloudos-linux-" ++ instance_hex ++ "-v0-restore", try bc.linuxMenuId(&parsed_linux, &menu_buffer));
     var staged_buffer: [128]u8 = undefined;
@@ -54,11 +66,20 @@ test "reject tampered or invalid configuration" {
 
     var restore_windows = sample("windows");
     restore_windows.mode = .restore;
-    const restore_text = try bc.render(restore_windows, "Windows", &output);
-    try std.testing.expectError(error.InvalidValue, bc.parse(restore_text));
+    try std.testing.expectError(error.InvalidValue, bc.render(restore_windows, "Windows", &output));
 
     const unknown = "version=1\nkind=linux\ninstance=" ++ instance_hex ++ "\nslot=v0\nmode=restore\nunknown=1\ncheck=" ++ "0" ** 64 ++ "\n";
     try std.testing.expectError(error.UnknownKey, bc.parse(unknown));
+
+    var signed_buffer: [512]u8 = undefined;
+    const missing_version = "kind=linux\ninstance=" ++ instance_hex ++ "\nslot=v0\nmode=restore\n";
+    try std.testing.expectError(error.MissingField, bc.parse(try signed(missing_version, &signed_buffer)));
+    const duplicate_version = "version=1\nversion=1\nkind=linux\ninstance=" ++ instance_hex ++ "\nslot=v0\nmode=restore\n";
+    try std.testing.expectError(error.DuplicateKey, bc.parse(try signed(duplicate_version, &signed_buffer)));
+
+    var invalid_cmdline = sample("linux");
+    invalid_cmdline.cmdline = "bad\ncmdline";
+    try std.testing.expectError(error.InvalidValue, bc.render(invalid_cmdline, "Linux", &output));
 }
 
 test "grub environment block round trip" {
