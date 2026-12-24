@@ -151,7 +151,7 @@ func runPrewarmDaemon() error {
 		}
 		return err
 	}
-	_ = os.Remove(factorynative.PrewarmYieldPath)
+	waitPrewarmYield(factorynative.PrewarmYieldPath, 2*time.Second)
 	for {
 		if _, err := os.Lstat(warmMarkerPath); err == nil {
 			return nil
@@ -173,7 +173,7 @@ func runPrewarmDaemon() error {
 				_ = writeWarmRequest(warmRequest{InstanceID: target.InstanceID, Mode: target.Mode})
 			}
 		}
-		_ = os.Remove(factorynative.PrewarmYieldPath)
+		waitPrewarmYield(factorynative.PrewarmYieldPath, 10*time.Second)
 		_ = os.Remove(warmCommitPath)
 		_ = os.Remove(readySocket)
 		executable, err := os.Executable()
@@ -211,6 +211,22 @@ func prewarmDefaultInstance() error {
 			return startPrewarmTarget(target)
 		},
 	})
+}
+
+// waitPrewarmYield leaves a stable window for the operation that asked prewarm
+// to yield, so prewarm does not race it straight back into the lock.
+func waitPrewarmYield(path string, timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for {
+		if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+			return
+		}
+		if time.Now().After(deadline) {
+			_ = os.Remove(path)
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func monitorPrewarmChild(command *exec.Cmd, target prewarmTarget) (changed bool) {

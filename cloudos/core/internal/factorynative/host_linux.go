@@ -20,8 +20,9 @@ const (
 	fsIOCSetFlags   = 0x40086602
 	fsImmutableFlag = 0x10
 
-	nativeLockTimeout = 3 * time.Second
-	nativeLockPoll    = 25 * time.Millisecond
+	nativeLockTimeout        = 10 * time.Second
+	nativePrewarmLockTimeout = 30 * time.Second
+	nativeLockPoll           = 25 * time.Millisecond
 )
 
 func Run(ctx context.Context, mode string) (Result, error) {
@@ -154,7 +155,22 @@ func acquireLock() (*os.File, error) {
 			return nil, fmt.Errorf("cannot mark prewarm active: %w", err)
 		}
 	}
-	return acquireNativeLock(tryAcquireLock, prewarmProcess, prewarmActive, requestPrewarmYield, nativeLockTimeout)
+	lock, err := acquireNativeLock(tryAcquireLock, prewarmProcess, prewarmActive, requestPrewarmYield, nativeLockWait(prewarmActive()))
+	if err != nil {
+		return nil, err
+	}
+	clearPrewarmYield(PrewarmYieldPath, os.Getpid())
+	return lock, nil
+}
+
+// nativeLockWait bounds how long a foreground operation waits for the lock.
+// While prewarm is preparing a Windows boot it yields on request, so the wait
+// must outlast the time prewarm needs to notice the request and unwind.
+func nativeLockWait(active bool) time.Duration {
+	if active {
+		return nativePrewarmLockTimeout
+	}
+	return nativeLockTimeout
 }
 
 func acquireNativeLock(try func() (*os.File, error), isPrewarm, active func() bool, yield func() error, timeout time.Duration) (*os.File, error) {

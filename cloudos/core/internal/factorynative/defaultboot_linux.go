@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"syscall"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -62,6 +63,27 @@ func withBootESP(ctx context.Context, writable bool, use func(*os.Root) error) (
 			return use(root)
 		})
 	})
+}
+
+// withBootESPWrite serializes writes to the boot selector while tolerating a
+// running prewarm. Prewarm holds the selector lock shared for as long as it
+// waits for a boot request; a yield makes it unwind so the write can proceed.
+func withBootESPWrite(ctx context.Context, use func(*os.Root) error) error {
+	deadline := time.Now().Add(nativePrewarmLockTimeout)
+	for {
+		err := withBootESP(ctx, true, use)
+		if err == nil || !errors.Is(err, syscall.EWOULDBLOCK) || !prewarmActive() || time.Now().After(deadline) {
+			return err
+		}
+		if yieldErr := requestPrewarmYield(); yieldErr != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(nativeLockPoll):
+		}
+	}
 }
 
 func withFactoryESPRoot(ctx context.Context, writable bool, use func(*os.Root) error) (result error) {
@@ -448,7 +470,7 @@ func SetDefaultBoot(ctx context.Context, instanceID, kind string) (DefaultBootSt
 		return DefaultBootStatus{}, errors.New("默认启动系统类型无效")
 	}
 	var status DefaultBootStatus
-	err := withBootESP(ctx, true, func(root *os.Root) error {
+	err := withBootESPWrite(ctx, func(root *os.Root) error {
 		if cfg.Kind == defaultboot.KindLinux {
 			if err := stageLinuxEFIBoot(ctx, root, cfg.InstanceID, cfg.Slot); err != nil {
 				return err
@@ -466,7 +488,7 @@ func SetDefaultBoot(ctx context.Context, instanceID, kind string) (DefaultBootSt
 
 func ClearDefaultBoot(ctx context.Context) (DefaultBootStatus, error) {
 	var status DefaultBootStatus
-	err := withBootESP(ctx, true, func(root *os.Root) error {
+	err := withBootESPWrite(ctx, func(root *os.Root) error {
 		if err := clearDefaultBoot(root); err != nil {
 			return err
 		}
@@ -543,7 +565,7 @@ func RefreshDefaultBootForLinux(ctx context.Context, instanceID string) error {
 		_, err = ClearDefaultBoot(ctx)
 		return err
 	}
-	err = withBootESP(ctx, true, func(root *os.Root) error {
+	err = withBootESPWrite(ctx, func(root *os.Root) error {
 		if err := stageLinuxEFIBoot(ctx, root, cfg.InstanceID, cfg.Slot); err != nil {
 			return err
 		}

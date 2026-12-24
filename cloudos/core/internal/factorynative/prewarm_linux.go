@@ -71,6 +71,18 @@ func requestPrewarmYield() error {
 	return errors.Join(err, file.Close())
 }
 
+// clearPrewarmYield drops a yield request once the requester has the lock, so
+// prewarm can resume instead of pausing for the full yield timeout.
+func clearPrewarmYield(path string, pid int) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	if strings.TrimSpace(string(raw)) == strconv.Itoa(pid) {
+		_ = os.Remove(path)
+	}
+}
+
 func prewarmActive() bool {
 	raw, err := os.ReadFile(PrewarmActivePath)
 	if err != nil {

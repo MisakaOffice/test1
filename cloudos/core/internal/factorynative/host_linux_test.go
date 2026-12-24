@@ -5,10 +5,32 @@ package factorynative
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
 )
+
+func TestNativeLockWaitExtendsForPrewarm(t *testing.T) {
+	if nativeLockWait(false) != nativeLockTimeout || nativeLockWait(true) != nativePrewarmLockTimeout || nativePrewarmLockTimeout <= nativeLockTimeout {
+		t.Fatalf("plain=%v prewarm=%v", nativeLockWait(false), nativeLockWait(true))
+	}
+}
+
+func TestClearPrewarmYieldOnlyDropsOwnRequest(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "yield")
+	if err := os.WriteFile(path, []byte("1234\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	clearPrewarmYield(path, 9999)
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("foreign yield request was removed: %v", err)
+	}
+	clearPrewarmYield(path, 1234)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("own yield request was kept: %v", err)
+	}
+}
 
 func TestAcquireNativeLockWaitsForTransientContention(t *testing.T) {
 	attempts := 0
