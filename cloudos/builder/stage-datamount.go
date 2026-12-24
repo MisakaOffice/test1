@@ -71,15 +71,7 @@ func stageDataMount(repo, bundle, root string) error {
 		if err != nil {
 			return err
 		}
-		manualPath := filepath.Join(source, "cmd", "cloudos-datamount", "README.md")
-		if _, statErr := os.Stat(manualPath); statErr != nil {
-			docsRoot := os.Getenv("CLOUDOS_DOCS_DIR")
-			if docsRoot == "" {
-				docsRoot = "E:/CloudOS-docs"
-			}
-			manualPath = filepath.Join(docsRoot, "guestool", "cmd", "cloudos-datamount", "README.md")
-		}
-		manual, err = os.ReadFile(manualPath)
+		manual, err = os.ReadFile(filepath.Join(source, "manuals", "datamount.md"))
 		if err != nil {
 			return err
 		}

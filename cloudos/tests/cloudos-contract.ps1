@@ -77,6 +77,10 @@ $paths = @(
   "cloudos\core\cmd\cloudos-install\main.go",
   "guestool\cmd\cloudos-guest-repair\main_windows_amd64.go",
   "guestool\cmd\cloudos-guest-repair\install.ps1",
+  "cloudos\manuals\single-ssd-pilot.md",
+  "cloudos\manuals\cloudos-lan-guide.zh-CN.md",
+  "cloudos\manuals\installer.md",
+  "cloudos\manuals\winpe.md",
   "cloudos\systemd\cloudos-boot-menu.service",
   "cloudos\systemd\cloudos-gui.service"
 )

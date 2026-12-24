@@ -26,8 +26,9 @@ func fixture(t *testing.T) {
 	writeFixture(t, "go.mod", "module clouddesktop/guestool\n\ngo 1.26\n")
 	for _, name := range []string{"cloudos-guest-repair", "cloudos-datamount"} {
 		writeFixture(t, "cmd/"+name+"/main_windows_amd64.go", "package main\nfunc main() {}\n")
-		writeFixture(t, "cmd/"+name+"/README.md", name+"\r\n")
 	}
+	writeFixture(t, "manuals/repair.md", "cloudos-guest-repair\r\n")
+	writeFixture(t, "manuals/datamount.md", "cloudos-datamount\r\n")
 	writeFixture(t, "cmd/cloudos-guest-repair/install.ps1", "# repair only\r\n")
 	writeFixture(t, "cmd/cloudos-datamount/install.ps1", "wrong installer")
 	writeFixture(t, "cmd/cloudos-guest-repair/config.json", "not for distribution")

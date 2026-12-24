@@ -82,25 +82,11 @@ GOOS=windows go -C "$CORE_DIR" build -trimpath -o "$INCLUDES_DIR/usr/local/share
 go run "$SCRIPT_DIR/stage-datamount.go" "$CLOUDOS_ROOT/.." "$INCLUDES_DIR"
 test -s "$INCLUDES_DIR/usr/local/share/cloudos/windows/cloudos-datamount.exe"
 install -D -m 0644 "$CLOUDOS_ROOT/boot/native-vhdx.example.json" "$INCLUDES_DIR/usr/local/share/cloudos/native-vhdx.example.json"
-resolve_doc() {
-  local rel="$1" candidate
-  for candidate in "${CLOUDOS_DOCS_DIR:-E:/CloudOS-docs}/$rel" "$CLOUDOS_ROOT/../$rel"; do
-    if [ -f "$candidate" ]; then printf '%s\n' "$candidate"; return 0; fi
-  done
-  return 1
-}
-if doc=$(resolve_doc cloudos-single-ssd-pilot.md); then
-  install -D -m 0644 "$doc" "$INCLUDES_DIR/usr/local/share/doc/cloudos/single-ssd-pilot.md"
-fi
-if doc=$(resolve_doc cloudos-lan-guide.zh-CN.md); then
-  install -D -m 0644 "$doc" "$INCLUDES_DIR/usr/local/share/doc/cloudos/cloudos-lan-guide.zh-CN.md"
-fi
-if doc=$(resolve_doc cloudos/core/internal/disklayout/README.md); then
-  install -D -m 0644 "$doc" "$INCLUDES_DIR/usr/local/share/doc/cloudos/installer.md"
-fi
-if doc=$(resolve_doc cloudos/core/cmd/cloudos-vhdxprep/README.md); then
-  install -D -m 0644 "$doc" "$INCLUDES_DIR/usr/local/share/doc/cloudos/winpe.md"
-fi
+MANUAL_DIR="$CLOUDOS_ROOT/manuals"
+install -D -m 0644 "$MANUAL_DIR/single-ssd-pilot.md" "$INCLUDES_DIR/usr/local/share/doc/cloudos/single-ssd-pilot.md"
+install -D -m 0644 "$MANUAL_DIR/cloudos-lan-guide.zh-CN.md" "$INCLUDES_DIR/usr/local/share/doc/cloudos/cloudos-lan-guide.zh-CN.md"
+install -D -m 0644 "$MANUAL_DIR/installer.md" "$INCLUDES_DIR/usr/local/share/doc/cloudos/installer.md"
+install -D -m 0644 "$MANUAL_DIR/winpe.md" "$INCLUDES_DIR/usr/local/share/doc/cloudos/winpe.md"
 for service in cloudos-boot-menu cloudos-gui cloudos-gui-session cloudos-fleet; do
   install -D -m 0644 "$CLOUDOS_ROOT/systemd/$service.service" "$INCLUDES_DIR/etc/systemd/system/$service.service"
 done

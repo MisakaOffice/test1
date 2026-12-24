@@ -45,30 +45,16 @@ func run(args []string) error {
 			return err
 		}
 	}
-	docsRoot := os.Getenv("CLOUDOS_DOCS_DIR")
-	if docsRoot == "" {
-		docsRoot = "E:/CloudOS-docs"
-	}
-	type payloadFile struct {
-		name      string
-		localPath string
-		docRel    string
-	}
-	files := []payloadFile{
-		{"install.ps1", "cmd/cloudos-guest-repair/install.ps1", ""},
-		{"repair.md", "cmd/cloudos-guest-repair/README.md", "guestool/cmd/cloudos-guest-repair/README.md"},
-		{"datamount.md", "cmd/cloudos-datamount/README.md", "guestool/cmd/cloudos-datamount/README.md"},
-	}
-	for _, entry := range files {
-		source := entry.localPath
-		if _, statErr := os.Stat(source); statErr != nil && entry.docRel != "" {
-			source = filepath.Join(docsRoot, filepath.FromSlash(entry.docRel))
-		}
+	for name, source := range map[string]string{
+		"install.ps1":  "cmd/cloudos-guest-repair/install.ps1",
+		"repair.md":    "manuals/repair.md",
+		"datamount.md": "manuals/datamount.md",
+	} {
 		data, err := os.ReadFile(source)
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(stage, entry.name), data, 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(stage, name), data, 0644); err != nil {
 			return err
 		}
 	}
