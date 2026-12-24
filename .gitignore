@@ -8,6 +8,7 @@ data/
 
 # Images and large artifacts
 images/
+!cloudos-client/src/features/images/
 *.qcow2
 *.iso
 *.img
@@ -40,6 +41,11 @@ cloudos/builder/config/includes.chroot/usr/local/share/cloudos/firmware/CloudOSL
 .env
 .env.local
 .tmp/
+tmp/
+
+# Python
+__pycache__/
+*.pyc
 
 # Editor
 .vscode/
