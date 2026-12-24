@@ -34,7 +34,7 @@ func RepairStandaloneCache(ctx context.Context, claim func() error) (CacheRepair
 	if !standaloneInstancePool() || claim == nil {
 		return receipt, errors.New("需要硬盘安装版 CloudOS 的独立系统存储")
 	}
-	lock, err := acquireLock()
+	lock, err := acquireLock(ctx)
 	if err != nil {
 		return receipt, err
 	}

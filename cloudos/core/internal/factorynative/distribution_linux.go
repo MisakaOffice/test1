@@ -25,7 +25,7 @@ func withDistributionTarget[Result any](ctx context.Context, use func(distributi
 	registered, err := loadProfile()
 	if err == nil {
 		host := linuxHost{registered}
-		return withNativeLock(registered, func() (Result, error) {
+		return withNativeLock(ctx, registered, func() (Result, error) {
 			return openPortableSession(ctx, host, true, func(session portableSession) (Result, error) {
 				return use(distributionTarget{session: &session})
 			})
@@ -38,7 +38,7 @@ func withDistributionTarget[Result any](ctx context.Context, use func(distributi
 	if err != nil {
 		return empty, errors.Join(ErrDistributionUnavailable, err)
 	}
-	return withNativeLock(policy.target, func() (Result, error) {
+	return withNativeLock(ctx, policy.target, func() (Result, error) {
 		blank, err := identifyBlankDistribution(ctx, policy)
 		if err != nil {
 			return empty, err

@@ -33,7 +33,7 @@ func withPortableCatalog[T any](ctx context.Context, system string, action func(
 		return zero, errors.New("unexpected registered system")
 	}
 	host := linuxHost{registered}
-	return withNativeLock(registered, func() (T, error) { return openPortableSession(ctx, host, false, action) })
+	return withNativeLock(ctx, registered, func() (T, error) { return openPortableSession(ctx, host, false, action) })
 }
 
 func openPortableSession[T any](ctx context.Context, host linuxHost, allowPending bool, action func(portableSession) (T, error)) (T, error) {

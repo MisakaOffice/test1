@@ -88,6 +88,17 @@ func maintenanceText(args map[string]json.RawMessage, key string) (string, error
 	return value, nil
 }
 
+func maintenanceTimeout(op string) time.Duration {
+	switch op {
+	case "status", "install-preview", "capture-list", "systems-list", "storage-preview", "default-boot-status",
+		"pool-inventory", "pool-inspect", "pool-p3-check", "pool-p3-layers", "pool-win-warm", "pool-win-check",
+		"pool-datadisk-list", "pool-list", "pool-devices", "pool-files", "pool-preview":
+		return 45 * time.Second
+	default:
+		return 24 * time.Hour
+	}
+}
+
 func maintenanceRequest(op string, reader io.Reader) (result any, resultErr error) {
 	dispatched := false
 	if op == "pool-p3-start" {
@@ -115,11 +126,7 @@ func maintenanceRequest(op string, reader io.Reader) (result any, resultErr erro
 	}
 	mounts := string(mountData)
 	env, source := maintenanceContext(string(cmdline), mounts)
-	timeout := 10 * time.Second
-	if op == "pool-p3-check" {
-		timeout = 8 * time.Second
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), maintenanceTimeout(op))
 	defer cancel()
 	if op == "pool-p3-check" {
 		defer func() {
@@ -150,10 +157,7 @@ func maintenanceRequest(op string, reader io.Reader) (result any, resultErr erro
 	}
 	if strings.HasPrefix(op, "pool-") {
 		dispatched = true
-		if op == "pool-p3-check" {
-			return instanceMedia(ctx, op, args)
-		}
-		return instanceMedia(context.Background(), op, args)
+		return instanceMedia(ctx, op, args)
 	}
 	if env == "installed" {
 		return installedMaintenance(ctx, op, args, caps)

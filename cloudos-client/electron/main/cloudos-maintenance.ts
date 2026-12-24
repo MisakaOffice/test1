@@ -3,6 +3,7 @@ import { isWindowsResolveRequest } from "../../src/contracts/windows-resolve";
 
 const operations = new Set(["status", "install-preview", "install-apply", "capture-list", "capture-export", "systems-list", "systems-rename", "systems-default", "systems-delete", "storage-preview", "storage-expand", "factory-rename", "default-boot-status", "default-boot-set", "default-boot-clear"]);
 export const maintenanceMutations = new Set(["install-apply", "capture-export", "systems-rename", "systems-default", "systems-delete", "storage-expand", "factory-rename", "default-boot-set", "default-boot-clear"]);
+const READ_TIMEOUT_MS = 60_000;
 type Reply = { ok: true; data: unknown } | { ok: false; message: string; errorCode?: "p3-not-submitted" };
 for (const verb of [
   "inventory", "inspect", "deploy-boot", "p3-check", "p3-start",
@@ -39,11 +40,16 @@ export function maintenanceReply(output: string, failed: boolean, operation?: st
   return unavailable;
 }
 
+export function maintenanceTimeoutMs(operation: string): number | undefined {
+  return operations.has(operation) && !maintenanceMutations.has(operation) ? READ_TIMEOUT_MS : undefined;
+}
+
 export function maintenanceRun(operation: string, input: string): Promise<Reply> {
   if (process.platform !== "linux" || !operations.has(operation)) return Promise.resolve(unavailable);
   return new Promise((resolve) => {
+    const timeout = maintenanceTimeoutMs(operation);
     const child = execFile("/usr/bin/sudo", ["-n", "/usr/local/libexec/cloudos-runtime", "maintenance", operation], {
-      shell: false, maxBuffer: 2 * 1024 * 1024, windowsHide: true, ...(maintenanceMutations.has(operation) || operation === "pool-p3-check" || operation === "pool-win-check" ? {} : { timeout: 30000 })
+      shell: false, maxBuffer: 2 * 1024 * 1024, windowsHide: true, ...(timeout === undefined ? {} : { timeout })
     }, (error, stdout) => resolve(maintenanceReply(stdout, !!error, operation)));
     child.stdin?.on("error", () => undefined);
     child.stdin?.end(input);

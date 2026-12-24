@@ -57,7 +57,7 @@ func RunVersion(ctx context.Context, verb string) (VersionResult, error) {
 		return VersionResult{}, fmt.Errorf("%s: %w", profilePath, err)
 	}
 	host := linuxHost{registered: registered}
-	return withNativeLock(registered, func() (VersionResult, error) { return host.runVersion(ctx, verb) })
+	return withNativeLock(ctx, registered, func() (VersionResult, error) { return host.runVersion(ctx, verb) })
 }
 
 func (host linuxHost) runVersion(ctx context.Context, verb string) (_ VersionResult, resultErr error) {

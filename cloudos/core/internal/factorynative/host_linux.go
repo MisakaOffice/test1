@@ -58,15 +58,15 @@ func Run(ctx context.Context, mode string) (Result, error) {
 	if mode == "status" {
 		return workflow()
 	}
-	return withNativeLock(registered, workflow)
+	return withNativeLock(ctx, registered, workflow)
 }
 
-func withNativeLock[T any](registered profile, workflow func() (T, error)) (T, error) {
+func withNativeLock[T any](ctx context.Context, registered profile, workflow func() (T, error)) (T, error) {
 	var empty T
 	if err := checkMachine(registered); err != nil {
 		return empty, err
 	}
-	lock, err := acquireLock()
+	lock, err := acquireLock(ctx)
 	if err != nil {
 		return empty, err
 	}
@@ -149,13 +149,13 @@ func loadProfile() (profile, error) {
 	return parseProfile(data)
 }
 
-func acquireLock() (*os.File, error) {
+func acquireLock(ctx context.Context) (*os.File, error) {
 	if prewarmProcess() {
 		if err := markPrewarmActive(); err != nil {
 			return nil, fmt.Errorf("cannot mark prewarm active: %w", err)
 		}
 	}
-	lock, err := acquireNativeLock(tryAcquireLock, prewarmProcess, prewarmActive, requestPrewarmYield, nativeLockWait(prewarmActive()))
+	lock, err := waitForNativeLock(ctx, tryAcquireLock, prewarmProcess, prewarmActive, requestPrewarmYield, nativeLockTimeout, nativePrewarmLockTimeout, nativeLockPoll)
 	if err != nil {
 		return nil, err
 	}
@@ -163,36 +163,8 @@ func acquireLock() (*os.File, error) {
 	return lock, nil
 }
 
-// nativeLockWait bounds how long a foreground operation waits for the lock.
-// While prewarm is preparing a Windows boot it yields on request, so the wait
-// must outlast the time prewarm needs to notice the request and unwind.
-func nativeLockWait(active bool) time.Duration {
-	if active {
-		return nativePrewarmLockTimeout
-	}
-	return nativeLockTimeout
-}
-
 func acquireNativeLock(try func() (*os.File, error), isPrewarm, active func() bool, yield func() error, timeout time.Duration) (*os.File, error) {
-	deadline := time.Now().Add(timeout)
-	for {
-		file, err := try()
-		if err == nil {
-			return file, nil
-		}
-		if isPrewarm() || !errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, err
-		}
-		if active() {
-			if writeErr := yield(); writeErr != nil {
-				return nil, errors.Join(err, writeErr)
-			}
-		}
-		if time.Now().After(deadline) {
-			return nil, err
-		}
-		time.Sleep(nativeLockPoll)
-	}
+	return waitForNativeLock(context.Background(), try, isPrewarm, active, yield, timeout, timeout, nativeLockPoll)
 }
 
 func tryAcquireLock() (*os.File, error) {

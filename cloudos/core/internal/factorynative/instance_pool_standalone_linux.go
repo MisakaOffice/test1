@@ -44,7 +44,7 @@ func withStandaloneInstancePool(ctx context.Context, write bool, manifest *image
 }
 
 func withStandaloneCatalog(ctx context.Context, write bool, manifest *imagebundle.Manifest, use func(systemcatalog.Catalog, disklayout.InstalledPool) error) (result error) {
-	lock, err := acquireLock()
+	lock, err := acquireLock(ctx)
 	if err != nil {
 		return err
 	}

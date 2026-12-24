@@ -11,9 +11,9 @@ import (
 	"time"
 )
 
-func TestNativeLockWaitExtendsForPrewarm(t *testing.T) {
-	if nativeLockWait(false) != nativeLockTimeout || nativeLockWait(true) != nativePrewarmLockTimeout || nativePrewarmLockTimeout <= nativeLockTimeout {
-		t.Fatalf("plain=%v prewarm=%v", nativeLockWait(false), nativeLockWait(true))
+func TestNativePrewarmWaitHasRecoveryHeadroom(t *testing.T) {
+	if nativePrewarmLockTimeout <= nativeLockTimeout {
+		t.Fatalf("plain=%v prewarm=%v", nativeLockTimeout, nativePrewarmLockTimeout)
 	}
 }
 

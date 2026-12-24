@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { maintenanceInput, maintenanceMutations, maintenanceReply } from "../electron/main/cloudos-maintenance";
+import { maintenanceInput, maintenanceMutations, maintenanceReply, maintenanceTimeoutMs } from "../electron/main/cloudos-maintenance";
 
 describe("maintenance bridge", () => {
   it("limits operations and accepts only bounded object inputs", () => {
@@ -42,6 +42,10 @@ describe("maintenance bridge", () => {
     for (const change of [{ action: "cancel" }, { slot: "v0" }, { revision: -1 }, { revision: 1.5 }, { activeId: undefined }, { activeId: "A".repeat(64) }, { mode: "restore" }]) {
       expect(maintenanceInput("pool-win-resolve", { ...args, ...change })).toBeUndefined();
     }
+  });
+  it("gives read operations time for prewarm to yield without timing out mutations", () => {
+    for (const operation of ["pool-inventory", "pool-p3-check", "pool-win-check"]) expect(maintenanceTimeoutMs(operation)).toBe(60_000);
+    for (const operation of ["pool-add", "pool-p3-start", "default-boot-set"]) expect(maintenanceTimeoutMs(operation)).toBeUndefined();
   });
   it("unlocks only for a coded pre-write failure from the P3 start process", () => {
     const output = JSON.stringify({protocol:1,command:"maintenance",ok:false,error:{code:"p3-not-submitted",message:"未提交"}});

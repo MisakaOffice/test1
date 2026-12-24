@@ -3,7 +3,22 @@ package main
 import (
 	"slices"
 	"testing"
+	"time"
 )
+
+func TestMaintenanceReadTimeoutsOutlastNativePrewarmWait(t *testing.T) {
+	for _, operation := range []string{"default-boot-status", "pool-inventory", "pool-p3-check", "pool-win-check"} {
+		timeout := maintenanceTimeout(operation)
+		if timeout <= 30*time.Second || timeout > time.Minute {
+			t.Errorf("%s timeout=%v, want more than native prewarm wait and at most one minute", operation, timeout)
+		}
+	}
+	for _, operation := range []string{"pool-add", "pool-p3-update", "capture-export"} {
+		if timeout := maintenanceTimeout(operation); timeout <= time.Minute {
+			t.Errorf("%s timeout=%v, want long-operation allowance", operation, timeout)
+		}
+	}
+}
 
 func TestMaintenanceInstallPickerOnlyOffersVerifiedTransports(t *testing.T) {
 	data := []byte(`{"blockdevices":[{"name":"/dev/sda","type":"disk","size":120000000000,"maj:min":"8:0","rm":false,"ro":false,"hotplug":false,"tran":null},{"name":"/dev/sdb","type":"disk","size":120000000000,"maj:min":"8:16","rm":false,"ro":false,"hotplug":true,"tran":"sata"},{"name":"/dev/nvme0n1","type":"disk","size":120000000000,"maj:min":"259:0","rm":false,"ro":false,"hotplug":false,"tran":"nvme"},{"name":"/dev/sdc","type":"disk","size":120000000000,"maj:min":"8:32","tran":"sata"}]}`)

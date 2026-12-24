@@ -52,7 +52,7 @@ func verifyP3Start(ctx context.Context, id, slotOverride, mode string, available
 	if slotOverride != "" && slotOverride != "v0" && slotOverride != "v1" {
 		return errors.New("启动还原点必须是 v0 或 v1")
 	}
-	lock, err := acquireLock()
+	lock, err := acquireLock(ctx)
 	if err != nil {
 		return err
 	}

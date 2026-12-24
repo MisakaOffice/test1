@@ -99,7 +99,7 @@ func withP3Access(ctx context.Context, write bool, recoveryID string, use p3Stor
 	if !standaloneInstancePool() {
 		return WithFactoryLinuxCacheSession(ctx, write, run)
 	}
-	lock, err := acquireLock()
+	lock, err := acquireLock(ctx)
 	if err != nil {
 		return err
 	}
@@ -378,7 +378,7 @@ func CreatePersonalDataDisk(ctx context.Context, name, osType string, capacityBy
 		})
 		return created, err
 	}
-	lock, err := acquireLock()
+	lock, err := acquireLock(ctx)
 	if err != nil {
 		return datadisk.Disk{}, err
 	}
@@ -458,7 +458,7 @@ func BindPersonalDataDisk(ctx context.Context, diskID, instanceID, osType, sourc
 		})
 		return updated, err
 	}
-	lock, err := acquireLock()
+	lock, err := acquireLock(ctx)
 	if err != nil {
 		return datadisk.Disk{}, err
 	}

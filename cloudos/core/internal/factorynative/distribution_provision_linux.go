@@ -47,7 +47,7 @@ func ProvisionBlankDistribution(ctx context.Context, request BlankDistributionPr
 		return empty, err
 	}
 	target := profile{systemID: request.SystemID, name: request.Name, machine: machine, disk: diskID}
-	return withNativeLock(target, func() (DistributionState, error) {
+	return withNativeLock(ctx, target, func() (DistributionState, error) {
 		disk, err := findDiskMode(ctx, target, true)
 		if err != nil || !disk.installed {
 			return empty, errors.Join(errors.New("must provision from the verified installed CloudOS P3"), err)
