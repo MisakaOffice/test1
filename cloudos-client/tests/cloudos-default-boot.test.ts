@@ -15,7 +15,8 @@ const linuxItem: ImportedSystem = {
   osType: "linux",
   version: "V0",
   defaultMode: "restore",
-  defaultSlot: "V0"
+  defaultSlot: "V0",
+  source: "linux-p3"
 };
 
 function makeDefaultBoot(imports = [linuxItem]) {
@@ -135,5 +136,53 @@ describe("default boot status", () => {
 
     expect(request).not.toHaveBeenCalled();
     expect(defaultBoot.defaultBootBusy.value).toBe("");
+  });
+
+  it("keeps same-ID Windows and Linux candidates independent", async () => {
+    const windows: ImportedSystem = {
+      ...linuxItem,
+      name: "Windows 11",
+      osType: "windows",
+      defaultMode: "persist",
+      bootDeploymentReserved: true,
+      source: undefined
+    };
+    const pending = deferred<{ ok: true; data: unknown }>();
+    const request = vi.fn(async (operation: string) => {
+      if (operation === "default-boot-set") return pending.promise;
+      throw new Error(operation);
+    });
+    vi.stubGlobal("cloudosMaintenance", { request });
+    const { defaultBoot, locked } = makeDefaultBoot([linuxItem, windows]);
+    const candidates = defaultBoot.defaultBootCandidates.value;
+    expect(candidates).toHaveLength(2);
+    expect(candidates[0].key).not.toBe(candidates[1].key);
+
+    defaultBoot.showDefaultBoot.value = true;
+    const model = {
+      ...defaultBoot,
+      locked,
+      supports: (...operations: string[]) => operations.every(operation => capabilities.includes(operation))
+    } as unknown as DesktopModel;
+    const wrapper = mount(DefaultBootSettings, { props: { model } });
+
+    const setting = defaultBoot.setDefaultBoot(candidates[0]);
+    await wrapper.vm.$nextTick();
+    expect(wrapper.findAll('[data-action="default-boot-set"].ant-btn-loading')).toHaveLength(1);
+    pending.resolve({
+      ok: true,
+      data: { configured: true, kind: "linux", instanceId, slot: "v0", mode: "restore" }
+    });
+    await setting;
+  });
+
+  it("keeps legacy non-P3 Linux instances unavailable for direct boot", () => {
+    const legacy: ImportedSystem = { ...linuxItem, name: "旧 Linux", source: undefined };
+    const { defaultBoot } = makeDefaultBoot([legacy]);
+
+    expect(defaultBoot.defaultBootCandidates.value[0]).toMatchObject({
+      available: false,
+      reason: "仅支持 Linux P3 实例池中的系统"
+    });
   });
 });

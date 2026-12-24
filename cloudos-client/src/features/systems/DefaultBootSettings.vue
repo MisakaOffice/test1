@@ -42,7 +42,7 @@ const countdownSeconds = computed(() => Math.max(1, Math.ceil((defaultBoot.value
         <span v-else class="default-boot-meta">未设置（重启后进入 CloudOS 系统选单）</span>
       </div>
       <div v-if="defaultBootCandidates.length" class="default-boot-list">
-        <article v-for="candidate in defaultBootCandidates" :key="candidate.item.instanceId" class="default-boot-item">
+        <article v-for="candidate in defaultBootCandidates" :key="candidate.key" class="default-boot-item">
           <div class="default-boot-icon">
             <WindowsOutlined v-if="candidate.kind === 'windows'" />
             <DesktopOutlined v-else />
@@ -56,7 +56,7 @@ const countdownSeconds = computed(() => Math.max(1, Math.ceil((defaultBoot.value
             <span class="default-boot-meta">{{ candidate.item.version }} · {{ candidate.item.defaultSlot || "V0" }} · {{ (candidate.item.defaultMode ?? "restore") === "persist" ? "不还原" : "还原" }}</span>
             <span v-if="candidate.reason" class="default-boot-reason">{{ candidate.reason }}</span>
           </div>
-          <a-button type="primary" data-action="default-boot-set" :loading="defaultBootBusy === candidate.item.instanceId"
+          <a-button type="primary" data-action="default-boot-set" :loading="defaultBootBusy === candidate.key"
             :disabled="locked || !!defaultBootBusy || !candidate.available || candidate.current || !supports('default-boot-set')"
             @click="setDefaultBoot(candidate)">
             {{ candidate.current ? "当前默认" : "设为默认" }}

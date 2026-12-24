@@ -1,7 +1,7 @@
 import { computed, ref, shallowRef } from "vue";
 import { isRecord } from "../../contracts/maintenance";
 import { maintenanceError, requestMaintenance } from "../../adapters/maintenance";
-import type { ImportedSystem } from "./desktopTypes";
+import { importKey, type ImportedSystem } from "./desktopTypes";
 import type { useDesktopState } from "./useDesktopState";
 import type { useInventory } from "./useInventory";
 
@@ -19,6 +19,7 @@ export type DefaultBootStatus = {
 };
 
 export type DefaultBootCandidate = {
+  key: string;
   item: ImportedSystem;
   kind?: "windows" | "linux";
   reason: string;
@@ -80,17 +81,20 @@ export function useDefaultBoot(context: Context) {
   const defaultBootCandidates = computed<DefaultBootCandidate[]>(() => imports.value.map(item => {
     const os = item.osType.toLowerCase();
     const kind = os === "windows" ? "windows" as const : os === "linux" ? "linux" as const : undefined;
-    const current = !!defaultBoot.value?.configured && defaultBoot.value.instanceId === item.instanceId && defaultBoot.value.kind === kind;
+    const directBoot = !!kind && (kind !== "linux" || item.source === "linux-p3");
+    const current = directBoot && !!defaultBoot.value?.configured &&
+      defaultBoot.value.instanceId === item.instanceId && defaultBoot.value.kind === kind;
     let reason = "";
     if (!kind) reason = "仅支持 Windows 或 Linux 系统";
     else if (item.activity) reason = "此系统正在执行其他操作，请稍后再设置";
     else if (kind === "windows") {
       if (!item.bootDeploymentReserved) reason = "请先在编辑菜单部署独立引导";
       else if ((item.defaultMode ?? "restore") !== "persist") reason = "Windows 默认启动需要在编辑菜单切换为不还原模式";
-    } else if (item.bootState === "backing-invalid") {
+    } else if (item.source !== "linux-p3") reason = "仅支持 Linux P3 实例池中的系统";
+    else if (item.bootState === "backing-invalid") {
       reason = "系统映像缺失或已改变";
     }
-    return { item, kind, reason, available: !reason && !!kind, current };
+    return { key: importKey(item), item, kind, reason, available: !reason && directBoot, current };
   }));
 
   async function loadDefaultBoot(): Promise<void> {
@@ -127,7 +131,7 @@ export function useDefaultBoot(context: Context) {
   async function setDefaultBoot(candidate: DefaultBootCandidate): Promise<void> {
     if (!candidate.available || !candidate.kind || locked.value || defaultBootBusy.value || !supports("default-boot-set")) return;
     const epoch = ++statusEpoch;
-    defaultBootBusy.value = candidate.item.instanceId;
+    defaultBootBusy.value = candidate.key;
     defaultBootLoading.value = false;
     defaultBootError.value = defaultBootNotice.value = "";
     try {
