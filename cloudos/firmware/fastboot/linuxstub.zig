@@ -98,6 +98,9 @@ pub fn boot(root: *efi.protocol.File, prefix: []const u8, instance_id: [32]u8, c
     const options = try std.unicode.utf8ToUtf16LeAllocZ(efi.pool_allocator, cmdline);
     loaded.load_options = @ptrCast(options.ptr);
     loaded.load_options_size = @intCast((options.len + 1) * 2);
-    _ = try boot_services.startImage(image);
+    _ = boot_services.startImage(image) catch |err| {
+        _ = boot_services.unloadImage(image) catch {};
+        return err;
+    };
     return error.KernelReturned;
 }

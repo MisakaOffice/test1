@@ -155,6 +155,7 @@ fn appendTo(root: *efi.protocol.File, name: [:0]const u16, text: []const u8) voi
     }
     if (size > 8192) {
         _ = file.delete() catch {};
+        file.close() catch {};
         const fresh = root.open(name.ptr, .read_write_create, .{}) catch return;
         defer fresh.close() catch {};
         writeAll(fresh, text) catch return;
@@ -283,6 +284,8 @@ fn removeFile(root: *efi.protocol.File, name: [:0]const u16) void {
 
 const DevicePathBuffer = [4620]u8;
 
+const LaunchOutcome = enum { returned };
+
 fn loadAndStart(root: *efi.protocol.File, prefix: []const u8, utf8_path: []const u8) !void {
     _ = root;
     const boot = efi.system_table.boot_services.?;
@@ -291,31 +294,34 @@ fn loadAndStart(root: *efi.protocol.File, prefix: []const u8, utf8_path: []const
     var buffer: DevicePathBuffer = undefined;
     const target = try io.filePath(prefix, name, &buffer);
     const image = try boot.loadImage(false, efi.handle, .{ .device_path = target });
-    _ = try boot.startImage(image);
+    _ = boot.startImage(image) catch |err| {
+        _ = boot.unloadImage(image) catch {};
+        return err;
+    };
 }
 
-fn loadShim(root: *efi.protocol.File, prefix: []const u8) !void {
+fn loadShim(root: *efi.protocol.File, prefix: []const u8) !LaunchOutcome {
     var last_error: anyerror = error.NoShim;
     for ([_][]const u8{ debian_shim, cloudos_shim }) |path| {
         loadAndStart(root, prefix, path) catch |err| {
             last_error = err;
             continue;
         };
-        return error.ShimReturned;
+        return .returned;
     }
     return last_error;
 }
 
-fn fallback(root: *efi.protocol.File, prefix: []const u8) !void {
+fn fallback(root: *efi.protocol.File, prefix: []const u8) !LaunchOutcome {
     writeEnvValue(root, env_path, "skip", "1") catch {
         removeFile(root, conf_path);
     };
-    try loadShim(root, prefix);
+    return loadShim(root, prefix);
 }
 
-fn failToCloudOS(root: *efi.protocol.File, prefix: []const u8, message: []const u8, color: u32) !void {
+fn failToCloudOS(root: *efi.protocol.File, prefix: []const u8, message: []const u8, color: u32) !LaunchOutcome {
     statusLine(message, color);
-    try fallback(root, prefix);
+    return fallback(root, prefix);
 }
 
 fn readKey(keyboard: *efi.protocol.SimpleTextInput) !?bool {
@@ -366,7 +372,7 @@ fn waitForHomeOrTimeout(root: *efi.protocol.File, prefix: []const u8, conf: *con
     return false;
 }
 
-fn run() !void {
+fn run() !LaunchOutcome {
     initScreen();
     logLine("run: start");
     const esp = findEsp() catch |err| {
@@ -462,7 +468,7 @@ fn run() !void {
             logRoot(root, "run: linux next_entry written");
             try writeEnvValue(root, env_path, "skip", "1");
             logRoot(root, "run: skip written");
-            loadShim(root, prefix) catch |err| {
+            const outcome = loadShim(root, prefix) catch |err| {
                 logRoot(root, "run: linux shim failed");
                 var message: [160]u8 = undefined;
                 const text = std.fmt.bufPrint(&message, "CloudOS：Linux 加载器启动失败（{s}）", .{@errorName(err)}) catch "CloudOS：Linux 加载器启动失败";
@@ -470,14 +476,13 @@ fn run() !void {
                 return fallback(root, prefix);
             };
             logRoot(root, "run: linux shim started");
-            return error.ShimReturned;
+            return outcome;
         },
     }
 }
 
 pub fn main() void {
-    run() catch |failure| {
-        if (failure == error.ShimReturned) return;
+    _ = run() catch |failure| {
         var line: [96]u8 = undefined;
         const message = std.fmt.bufPrint(&line, "fatal: {s}", .{@errorName(failure)}) catch "fatal";
         logLine(message);
@@ -492,6 +497,6 @@ pub fn main() void {
 fn fallbackToCloudOS() bool {
     const esp = findEsp() catch return false;
     defer esp.root.close() catch {};
-    fallback(esp.root, esp.prefix) catch |err| return err == error.ShimReturned;
-    return false;
+    _ = fallback(esp.root, esp.prefix) catch return false;
+    return true;
 }
