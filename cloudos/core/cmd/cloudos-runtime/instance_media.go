@@ -72,7 +72,7 @@ func instanceMedia(ctx context.Context, op string, args map[string]json.RawMessa
 				}
 				switch op {
 				case "pool-delete":
-					if clearErr := factorynative.ClearDefaultBootForInstance(ctx, id); clearErr != nil {
+					if clearErr := factorynative.ClearDefaultBootForInstanceLocked(ctx, id); clearErr != nil {
 						return clearErr
 					}
 					err = catalog.Delete(id)

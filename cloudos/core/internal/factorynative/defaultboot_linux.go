@@ -12,7 +12,6 @@ import (
 	"os"
 	"strings"
 	"syscall"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -69,21 +68,9 @@ func withBootESP(ctx context.Context, writable bool, use func(*os.Root) error) (
 // running prewarm. Prewarm holds the selector lock shared for as long as it
 // waits for a boot request; a yield makes it unwind so the write can proceed.
 func withBootESPWrite(ctx context.Context, use func(*os.Root) error) error {
-	deadline := time.Now().Add(nativePrewarmLockTimeout)
-	for {
-		err := withBootESP(ctx, true, use)
-		if err == nil || !errors.Is(err, syscall.EWOULDBLOCK) || !prewarmActive() || time.Now().After(deadline) {
-			return err
-		}
-		if yieldErr := requestPrewarmYield(); yieldErr != nil {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(nativeLockPoll):
-		}
-	}
+	return retryBootESPWrite(ctx, func() error {
+		return withBootESP(ctx, true, use)
+	}, prewarmActive, requestPrewarmYield, nativeLockTimeout, nativePrewarmLockTimeout, nativeLockPoll)
 }
 
 func withFactoryESPRoot(ctx context.Context, writable bool, use func(*os.Root) error) (result error) {
@@ -178,22 +165,7 @@ func readLimitedFile(root *os.Root, name string, limit int64) ([]byte, error) {
 }
 
 func writeESPFile(root *os.Root, name string, data []byte) error {
-	if err := root.MkdirAll("EFI/CloudOS", 0700); err != nil {
-		return err
-	}
-	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0600)
-	if err != nil {
-		return err
-	}
-	_, writeErr := file.Write(data)
-	return errors.Join(writeErr, file.Sync(), file.Close())
-}
-
-func removeESPFile(root *os.Root, name string) error {
-	if err := root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+	return writeESPFileAtomic(root, name, data)
 }
 
 func readDefaultBootConfig(root *os.Root) (defaultboot.Config, bool, error) {
@@ -270,21 +242,11 @@ func writeDefaultBoot(root *os.Root, cfg defaultboot.Config) error {
 	if err != nil {
 		return err
 	}
-	if err := writeESPFile(root, defaultboot.ConfRelativePath, data); err != nil {
-		return err
-	}
-	env := defaultboot.EmptyEnv()
-	return writeESPFile(root, defaultboot.EnvRelativePath, env[:])
+	return writeDefaultBootFiles(root, cfg, data)
 }
 
 func clearDefaultBoot(root *os.Root) error {
-	if cfg, configured, err := readDefaultBootConfig(root); err == nil && configured && cfg.Kind == defaultboot.KindLinux {
-		_ = root.RemoveAll("EFI/CloudOS/Instances/" + cfg.InstanceID + "/linux")
-	}
-	return errors.Join(
-		removeESPFile(root, defaultboot.ConfRelativePath),
-		removeESPFile(root, defaultboot.EnvRelativePath),
-	)
+	return clearDefaultBootFiles(root)
 }
 
 func linuxBootCmdline(hostPARTUUID, instanceID, slot, mode string) string {
@@ -305,7 +267,10 @@ func copyPoolFileToESP(p3Root *os.Root, srcName string, espRoot *os.Root, dstNam
 	if !info.Mode().IsRegular() || info.Size() <= 0 || info.Size() > 512<<20 {
 		return fmt.Errorf("invalid Linux boot file %s", srcName)
 	}
-	tmp := dstName + ".tmp"
+	tmp, err := temporaryESPName(dstName)
+	if err != nil {
+		return err
+	}
 	dst, err := espRoot.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return err
@@ -319,22 +284,20 @@ func copyPoolFileToESP(p3Root *os.Root, srcName string, espRoot *os.Root, dstNam
 	return espRoot.Rename(tmp, dstName)
 }
 
-func stageLinuxEFIBoot(ctx context.Context, espRoot *os.Root, instanceID, slot string) error {
+func stageLinuxEFIBoot(espRoot, p3Root *os.Root, instanceID, slot string) error {
 	destDir := "EFI/CloudOS/Instances/" + instanceID + "/linux"
 	if err := espRoot.MkdirAll(destDir, 0700); err != nil {
 		return err
 	}
-	return withLockedP3StoreWithCache(ctx, false, func(_ disklayout.LinuxPoolIdentity, p3Root *os.Root, _ string, _ int64, _ *linuxstore.CachePool, _ string) error {
-		for _, pair := range [][2]string{
-			{"cloudos-linux/" + instanceID + "/" + slot + "/kernel", destDir + "/kernel"},
-			{"cloudos-linux/" + instanceID + "/" + slot + "/initrd", destDir + "/initrd"},
-		} {
-			if err := copyPoolFileToESP(p3Root, pair[0], espRoot, pair[1]); err != nil {
-				return err
-			}
+	for _, pair := range [][2]string{
+		{"cloudos-linux/" + instanceID + "/" + slot + "/kernel", destDir + "/kernel"},
+		{"cloudos-linux/" + instanceID + "/" + slot + "/initrd", destDir + "/initrd"},
+	} {
+		if err := copyPoolFileToESP(p3Root, pair[0], espRoot, pair[1]); err != nil {
+			return err
 		}
-		return nil
-	})
+	}
+	return nil
 }
 
 func defaultBootStatusFromESP(root *os.Root) (DefaultBootStatus, error) {
@@ -375,7 +338,7 @@ func SetDefaultBoot(ctx context.Context, instanceID, kind string) (DefaultBootSt
 	if !p3InstanceID.MatchString(instanceID) || strings.Trim(instanceID, "0") == "" {
 		return DefaultBootStatus{}, errors.New("无效的系统实例标识")
 	}
-	var cfg defaultboot.Config
+	var status DefaultBootStatus
 	switch kind {
 	case "windows":
 		err := withWindowsOperation(ctx, func(catalog systemcatalog.Catalog, _ profile, verify windowsDeploymentCheck) error {
@@ -412,32 +375,33 @@ func SetDefaultBoot(ctx context.Context, instanceID, kind string) (DefaultBootSt
 			}); err != nil {
 				return err
 			}
-			cfg = defaultboot.Config{
+			cfg := defaultboot.Config{
 				Kind: defaultboot.KindWindows, InstanceID: instanceID, PoolID: poolID, Slot: slot,
 				Mode: defaultboot.ModePersist, TimeoutMS: defaultboot.DefaultTimeoutMS, Label: defaultBootLabel(row.Name),
 			}
-			return nil
+			return withBootESPWrite(ctx, func(espRoot *os.Root) error {
+				if err := writeDefaultBoot(espRoot, cfg); err != nil {
+					return err
+				}
+				var err error
+				status, err = defaultBootStatusFromESP(espRoot)
+				return err
+			})
 		})
-		if err != nil {
-			return DefaultBootStatus{}, err
-		}
+		return status, err
 	case "linux":
-		var row linuxstore.Row
-		var layers linuxstore.LayerState
-		var hostPARTUUID string
-		err := withLockedP3StoreWithCache(ctx, false, func(identity disklayout.LinuxPoolIdentity, root *os.Root, _ string, _ int64, cache *linuxstore.CachePool, _ string) error {
-			if err := verifyP3Receipt(root, instanceID); err != nil {
+		err := withLockedP3StoreWithCache(ctx, false, func(identity disklayout.LinuxPoolIdentity, p3Root *os.Root, _ string, _ int64, cache *linuxstore.CachePool, _ string) error {
+			if err := verifyP3Receipt(p3Root, instanceID); err != nil {
 				return err
 			}
-			var err error
-			row, err = linuxstore.Get(root, instanceID)
+			row, err := linuxstore.Get(p3Root, instanceID)
 			if err != nil {
 				return err
 			}
 			if row.HasPendingTx || row.Draft != nil {
 				return errors.New("Linux 系统有未处理的更新草稿，请先完成或放弃草稿")
 			}
-			layers, err = linuxstore.InspectLayersWithCache(ctx, root, instanceID, cache)
+			layers, err := linuxstore.InspectLayersWithCache(ctx, p3Root, instanceID, cache)
 			if err != nil {
 				return err
 			}
@@ -455,38 +419,30 @@ func SetDefaultBoot(ctx context.Context, instanceID, kind string) (DefaultBootSt
 			if mode != "restore" && mode != "persist" {
 				return errors.New("Linux 系统启动模式无效")
 			}
-			hostPARTUUID = identity.CloudPARTUUID
-			cfg = defaultboot.Config{
+			cfg := defaultboot.Config{
 				Kind: defaultboot.KindLinux, InstanceID: instanceID, Slot: slot,
 				Mode: defaultboot.Mode(mode), TimeoutMS: defaultboot.DefaultTimeoutMS, Label: defaultBootLabel(row.Name),
-				Cmdline: linuxBootCmdline(hostPARTUUID, instanceID, slot, mode),
+				Cmdline: linuxBootCmdline(identity.CloudPARTUUID, instanceID, slot, mode),
 			}
-			return nil
+			return withBootESPWrite(ctx, func(espRoot *os.Root) error {
+				if err := stageLinuxEFIBoot(espRoot, p3Root, cfg.InstanceID, cfg.Slot); err != nil {
+					return err
+				}
+				if err := writeDefaultBoot(espRoot, cfg); err != nil {
+					return err
+				}
+				var err error
+				status, err = defaultBootStatusFromESP(espRoot)
+				return err
+			})
 		})
-		if err != nil {
-			return DefaultBootStatus{}, err
-		}
+		return status, err
 	default:
 		return DefaultBootStatus{}, errors.New("默认启动系统类型无效")
 	}
-	var status DefaultBootStatus
-	err := withBootESPWrite(ctx, func(root *os.Root) error {
-		if cfg.Kind == defaultboot.KindLinux {
-			if err := stageLinuxEFIBoot(ctx, root, cfg.InstanceID, cfg.Slot); err != nil {
-				return err
-			}
-		}
-		if err := writeDefaultBoot(root, cfg); err != nil {
-			return err
-		}
-		var err error
-		status, err = defaultBootStatusFromESP(root)
-		return err
-	})
-	return status, err
 }
 
-func ClearDefaultBoot(ctx context.Context) (DefaultBootStatus, error) {
+func clearDefaultBootLocked(ctx context.Context) (DefaultBootStatus, error) {
 	var status DefaultBootStatus
 	err := withBootESPWrite(ctx, func(root *os.Root) error {
 		if err := clearDefaultBoot(root); err != nil {
@@ -499,7 +455,16 @@ func ClearDefaultBoot(ctx context.Context) (DefaultBootStatus, error) {
 	return status, err
 }
 
-func ClearDefaultBootForInstance(ctx context.Context, instanceID string) error {
+func ClearDefaultBoot(ctx context.Context) (DefaultBootStatus, error) {
+	lock, err := acquireLock(ctx)
+	if err != nil {
+		return DefaultBootStatus{}, err
+	}
+	defer lock.Close()
+	return clearDefaultBootLocked(ctx)
+}
+
+func clearDefaultBootForInstanceLocked(ctx context.Context, instanceID string) error {
 	status, err := DefaultBootStatusRead(ctx)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -510,8 +475,21 @@ func ClearDefaultBootForInstance(ctx context.Context, instanceID string) error {
 	if !status.Configured || !strings.EqualFold(status.InstanceID, instanceID) {
 		return nil
 	}
-	_, err = ClearDefaultBoot(ctx)
+	_, err = clearDefaultBootLocked(ctx)
 	return err
+}
+
+func ClearDefaultBootForInstance(ctx context.Context, instanceID string) error {
+	lock, err := acquireLock(ctx)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	return clearDefaultBootForInstanceLocked(ctx, instanceID)
+}
+
+func ClearDefaultBootForInstanceLocked(ctx context.Context, instanceID string) error {
+	return clearDefaultBootForInstanceLocked(ctx, instanceID)
 }
 
 func RefreshDefaultBootForLinux(ctx context.Context, instanceID string) error {
@@ -525,53 +503,44 @@ func RefreshDefaultBootForLinux(ctx context.Context, instanceID string) error {
 	if !status.Configured || status.Kind != string(defaultboot.KindLinux) || !strings.EqualFold(status.InstanceID, instanceID) {
 		return nil
 	}
-	var cfg defaultboot.Config
-	safe := false
-	err = withLockedP3StoreWithCache(ctx, false, func(identity disklayout.LinuxPoolIdentity, root *os.Root, _ string, _ int64, cache *linuxstore.CachePool, _ string) error {
-		if err := verifyP3Receipt(root, instanceID); err != nil {
+	return withLockedP3StoreWithCache(ctx, false, func(identity disklayout.LinuxPoolIdentity, p3Root *os.Root, _ string, _ int64, cache *linuxstore.CachePool, _ string) error {
+		if err := verifyP3Receipt(p3Root, instanceID); err != nil {
 			return err
 		}
-		row, err := linuxstore.Get(root, instanceID)
+		row, err := linuxstore.Get(p3Root, instanceID)
 		if err != nil {
 			return err
 		}
-		layers, err := linuxstore.InspectLayersWithCache(ctx, root, instanceID, cache)
+		layers, err := linuxstore.InspectLayersWithCache(ctx, p3Root, instanceID, cache)
 		if err != nil {
 			return err
-		}
-		if row.HasPendingTx || row.Draft != nil || layers.Draft != nil || layers.DraftArmed || layers.ConflictWithV1 {
-			return nil
 		}
 		slot := row.DefaultSlot
-		if slot != "v0" && slot != "v1" {
-			return nil
-		}
 		mode := row.DefaultMode
-		if mode != "restore" && mode != "persist" {
-			return nil
-		}
-		cfg = defaultboot.Config{
-			Kind: defaultboot.KindLinux, InstanceID: instanceID, Slot: slot,
-			Mode: defaultboot.Mode(mode), TimeoutMS: defaultboot.DefaultTimeoutMS, Label: defaultBootLabel(row.Name),
-			Cmdline: linuxBootCmdline(identity.CloudPARTUUID, instanceID, slot, mode),
-		}
-		safe = true
-		return nil
+		safe := !row.HasPendingTx && row.Draft == nil && layers.Draft == nil && !layers.DraftArmed && !layers.ConflictWithV1 &&
+			(slot == "v0" || slot == "v1") && (mode == "restore" || mode == "persist")
+		return withBootESPWrite(ctx, func(espRoot *os.Root) error {
+			current, configured, readErr := readDefaultBootConfig(espRoot)
+			if readErr != nil {
+				return nil
+			}
+			if !configured || current.Kind != defaultboot.KindLinux || !strings.EqualFold(current.InstanceID, instanceID) {
+				return nil
+			}
+			if !safe {
+				return clearDefaultBoot(espRoot)
+			}
+			cfg := defaultboot.Config{
+				Kind: defaultboot.KindLinux, InstanceID: instanceID, Slot: slot,
+				Mode: defaultboot.Mode(mode), TimeoutMS: defaultboot.DefaultTimeoutMS, Label: defaultBootLabel(row.Name),
+				Cmdline: linuxBootCmdline(identity.CloudPARTUUID, instanceID, slot, mode),
+			}
+			if err := stageLinuxEFIBoot(espRoot, p3Root, cfg.InstanceID, cfg.Slot); err != nil {
+				return err
+			}
+			return writeDefaultBoot(espRoot, cfg)
+		})
 	})
-	if err != nil {
-		return err
-	}
-	if !safe {
-		_, err = ClearDefaultBoot(ctx)
-		return err
-	}
-	err = withBootESPWrite(ctx, func(root *os.Root) error {
-		if err := stageLinuxEFIBoot(ctx, root, cfg.InstanceID, cfg.Slot); err != nil {
-			return err
-		}
-		return writeDefaultBoot(root, cfg)
-	})
-	return err
 }
 
 func reconcileDefaultWindowsReturn(ctx context.Context, catalog systemcatalog.Catalog, filter string) (bool, error) {
