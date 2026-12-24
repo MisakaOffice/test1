@@ -242,3 +242,22 @@ pub fn envRead(buffer: *const [1024]u8, key: []const u8, output: []u8) ?[]const 
     }
     return null;
 }
+
+pub fn envHasNonEmpty(buffer: *const [1024]u8, key: []const u8) ?bool {
+    if (key.len == 0 or !std.mem.startsWith(u8, buffer[0..], env_header)) return null;
+    var pos = env_header.len;
+    while (pos < buffer.len) {
+        const end = std.mem.indexOfScalarPos(u8, buffer[0..], pos, '\n') orelse {
+            return if (buffer[pos] == '#') false else null;
+        };
+        const line = buffer[pos..end];
+        if (line.len == 0) return null;
+        if (line[0] != '#') {
+            const separator = std.mem.indexOfScalar(u8, line, '=') orelse return null;
+            if (separator == 0) return null;
+            if (std.mem.eql(u8, line[0..separator], key)) return line[separator + 1 ..].len != 0;
+        }
+        pos = end + 1;
+    }
+    return false;
+}

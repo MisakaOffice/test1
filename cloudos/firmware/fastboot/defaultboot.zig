@@ -258,13 +258,11 @@ fn readEnvBlock(root: *efi.protocol.File, name: [:0]const u16, block: *[1024]u8)
 
 fn pendingLinuxBoot(root: *efi.protocol.File) !bool {
     var block: [1024]u8 = undefined;
-    var value: [128]u8 = undefined;
     for ([_][:0]const u16{ debian_linux_env, cloudos_linux_env }) |name| {
         const present = try readEnvBlock(root, name, &block);
         if (!present) continue;
-        if (bc.envRead(&block, "next_entry", &value)) |entry| {
-            if (entry.len != 0) return true;
-        }
+        const armed = bc.envHasNonEmpty(&block, "next_entry") orelse return error.InvalidEnv;
+        if (armed) return true;
     }
     return false;
 }
