@@ -20,6 +20,12 @@ import (
 
 const factoryLinuxSelectorPath = "EFI/CloudOS/cloudos-linux.env"
 
+var defaultBootGrubTokens = []string{
+	"EFI/CloudOS/defaultboot.conf",
+	"EFI/CloudOS/defaultboot.efi",
+	"EFI/CloudOS/defaultboot.env",
+}
+
 func defaultBootLabel(name string) string {
 	name = strings.TrimSpace(name)
 	var builder strings.Builder
@@ -49,6 +55,16 @@ func updateDefaultBootLabel(cfg defaultboot.Config, instanceID, name string) (de
 	}
 	cfg.Label = label
 	return cfg, true
+}
+
+func verifyDefaultBootGrubConfig(name string, data []byte) error {
+	text := string(data)
+	for _, token := range defaultBootGrubTokens {
+		if !strings.Contains(text, token) {
+			return fmt.Errorf("%s 尚未启用默认启动选择器（缺少 %s）", name, token)
+		}
+	}
+	return nil
 }
 
 func sameDefaultBootTarget(kind, instanceID, expectedKind, expectedInstanceID string) bool {

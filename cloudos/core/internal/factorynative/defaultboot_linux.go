@@ -108,18 +108,24 @@ func withFactoryESPRoot(ctx context.Context, writable bool, use func(*os.Root) e
 		return err
 	}
 	defer func() { result = errors.Join(result, root.Close()) }()
-	cfg, err := readLimitedFile(root, "EFI/CloudOS/grub.cfg", 512<<10)
-	if err != nil {
-		return fmt.Errorf("无法读取 EFI/CloudOS/grub.cfg：%w", err)
-	}
-	for _, token := range []string{"EFI/CloudOS/defaultboot.conf", "EFI/CloudOS/defaultboot.efi", "EFI/CloudOS/defaultboot.env"} {
-		if !strings.Contains(string(cfg), token) {
-			return fmt.Errorf("EFI/CloudOS/grub.cfg 尚未启用默认启动选择器（缺少 %s）", token)
-		}
+	if err := verifyInstalledDefaultBootGrub(root); err != nil {
+		return err
 	}
 	return withFactoryBootSelector(ctx, root, writable, func() error {
 		return use(root)
 	})
+}
+
+func verifyInstalledDefaultBootGrub(root *os.Root) error {
+	name := "EFI/debian/grub.cfg"
+	if hasFactoryProfile() {
+		name = "EFI/CloudOS/grub.cfg"
+	}
+	cfg, err := readLimitedFile(root, name, 512<<10)
+	if err != nil {
+		return fmt.Errorf("无法读取 %s：%w", name, err)
+	}
+	return verifyDefaultBootGrubConfig(name, cfg)
 }
 
 func withFactoryBootSelector(ctx context.Context, root *os.Root, writable bool, use func() error) (result error) {
@@ -248,6 +254,9 @@ func readLimitedFileRootPath(name string, limit int64) ([]byte, error) {
 }
 
 func writeDefaultBoot(root *os.Root, cfg defaultboot.Config) error {
+	if err := verifyInstalledDefaultBootGrub(root); err != nil {
+		return err
+	}
 	if err := ensureDefaultBootSelector(root); err != nil {
 		return err
 	}
@@ -320,6 +329,10 @@ func defaultBootStatusFromESP(root *os.Root) (DefaultBootStatus, error) {
 	status := DefaultBootStatus{}
 	if info, err := root.Lstat(defaultboot.EFIRelativePath); err == nil && info.Mode().IsRegular() && info.Size() >= 512 {
 		status.SelectorReady = true
+	}
+	if err := verifyInstalledDefaultBootGrub(root); err != nil {
+		status.SelectorReady = false
+		status.Reason = err.Error()
 	}
 	cfg, configured, err := readDefaultBootConfig(root)
 	if err != nil {

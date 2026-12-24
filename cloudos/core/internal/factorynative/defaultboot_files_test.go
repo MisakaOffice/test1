@@ -168,6 +168,22 @@ func TestStagedLinuxBootDirectorySeparatesSlotAndMode(t *testing.T) {
 	}
 }
 
+func TestVerifyDefaultBootGrubConfigRequiresSelectorIntegration(t *testing.T) {
+	const name = "EFI/debian/grub.cfg"
+	valid := []byte("set defaultboot_env=\"/EFI/CloudOS/defaultboot.env\"\n" +
+		"chainloader /EFI/CloudOS/defaultboot.efi\n" +
+		"load_env -f /EFI/CloudOS/defaultboot.conf\n")
+	if err := verifyDefaultBootGrubConfig(name, valid); err != nil {
+		t.Fatalf("valid GRUB integration was rejected: %v", err)
+	}
+	for _, token := range defaultBootGrubTokens {
+		missing := strings.ReplaceAll(string(valid), token, "missing")
+		if err := verifyDefaultBootGrubConfig(name, []byte(missing)); err == nil {
+			t.Fatalf("GRUB integration without %s was accepted", token)
+		}
+	}
+}
+
 func TestUpdateDefaultBootLabelMatchesOnlyTargetInstance(t *testing.T) {
 	const (
 		current = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
