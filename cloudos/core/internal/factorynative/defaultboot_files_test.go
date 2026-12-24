@@ -11,6 +11,37 @@ import (
 	"clouddesktop/cloudos/core/internal/defaultboot"
 )
 
+func TestVerifyFactoryLinuxSelector(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cloudos-linux.env")
+	empty := "# GRUB Environment Block\nnext_entry=\n" + strings.Repeat("#", 1024-len("# GRUB Environment Block\nnext_entry=\n"))
+	if err := os.WriteFile(path, []byte(empty), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = verifyFactoryLinuxSelector(file)
+	_ = file.Close()
+	if err != nil {
+		t.Fatalf("empty selector rejected: %v", err)
+	}
+	armedHead := "# GRUB Environment Block\nnext_entry=linux\n"
+	armed := armedHead + strings.Repeat("#", 1024-len(armedHead))
+	if err := os.WriteFile(path, []byte(armed), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err = os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = verifyFactoryLinuxSelector(file)
+	_ = file.Close()
+	if err == nil {
+		t.Fatal("armed selector accepted as idle")
+	}
+}
+
 func TestWriteESPFileAtomicReplacesContentWithoutTemporaryFiles(t *testing.T) {
 	root, err := os.OpenRoot(t.TempDir())
 	if err != nil {

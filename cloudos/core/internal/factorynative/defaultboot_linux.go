@@ -138,7 +138,41 @@ func withFactoryESPRoot(ctx context.Context, writable bool, use func(*os.Root) e
 			return fmt.Errorf("EFI/CloudOS/grub.cfg 尚未启用默认启动选择器（缺少 %s）", token)
 		}
 	}
-	return use(root)
+	return withFactoryBootSelector(ctx, root, writable, func() error {
+		return use(root)
+	})
+}
+
+func withFactoryBootSelector(ctx context.Context, root *os.Root, writable bool, use func() error) (result error) {
+	mode := os.O_RDONLY
+	lock := syscall.LOCK_SH | syscall.LOCK_NB
+	if writable {
+		mode = os.O_RDWR
+		lock = syscall.LOCK_EX | syscall.LOCK_NB
+	}
+	selector, err := root.OpenFile(factoryLinuxSelectorPath, mode|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return fmt.Errorf("无法打开 EFI/CloudOS/cloudos-linux.env：%w", err)
+	}
+	defer func() { result = errors.Join(result, selector.Close()) }()
+	if err := syscall.Flock(int(selector.Fd()), lock); err != nil {
+		return err
+	}
+	if err := verifyFactoryLinuxSelector(selector); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := use(); err != nil {
+		return err
+	}
+	if writable {
+		if err := selector.Sync(); err != nil {
+			return err
+		}
+	}
+	return verifyFactoryLinuxSelector(selector)
 }
 
 func readLimitedFile(root *os.Root, name string, limit int64) ([]byte, error) {
