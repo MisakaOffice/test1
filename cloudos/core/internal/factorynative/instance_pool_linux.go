@@ -38,11 +38,19 @@ func InstanceInventory(ctx context.Context) (systemcatalog.Snapshot, error) {
 	if err != nil {
 		return systemcatalog.Snapshot{}, err
 	}
-	snap, err := (systemcatalog.Catalog{Dir: instanceControlDir(profile.disk.String())}).Inventory()
+	var snapshot systemcatalog.Snapshot
+	_, err = withNativeLock(ctx, profile, func() (struct{}, error) {
+		var readErr error
+		snapshot, readErr = (systemcatalog.Catalog{Dir: instanceControlDir(profile.disk.String())}).Inventory()
+		if readErr == nil {
+			snapshot, readErr = appendFactoryP3Inventory(ctx, snapshot)
+		}
+		return struct{}{}, readErr
+	})
 	if err != nil {
 		return systemcatalog.Snapshot{}, err
 	}
-	return appendFactoryP3Inventory(ctx, snap)
+	return snapshot, nil
 }
 
 func standaloneListing(ctx context.Context, list func(systemcatalog.Catalog) (systemcatalog.Snapshot, error)) (systemcatalog.Snapshot, error) {
@@ -67,12 +75,15 @@ func ListInstances(ctx context.Context) (snapshot systemcatalog.Snapshot, err er
 	}
 	err = WithInstancePool(ctx, false, nil, func(catalog systemcatalog.Catalog, _ InstancePreparation, _ string) error {
 		snapshot, err = catalog.List()
+		if err == nil {
+			snapshot, err = appendFactoryP3Inventory(ctx, snapshot)
+		}
 		return err
 	})
 	if err != nil {
 		return systemcatalog.Snapshot{}, err
 	}
-	return appendFactoryP3Inventory(ctx, snapshot)
+	return snapshot, nil
 }
 
 func InstancePoolVolumeCapacity(ctx context.Context) (total, free uint64, err error) {

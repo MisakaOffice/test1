@@ -1,11 +1,14 @@
 package factorynative
 
 import (
+	"errors"
+	"os"
 	"strings"
 	"testing"
 
 	"clouddesktop/cloudos/core/internal/disklayout"
 	"clouddesktop/cloudos/core/internal/linuxstore"
+	"clouddesktop/cloudos/core/internal/systemcatalog"
 )
 
 func TestP3InventoryRequiresMatchingPool(t *testing.T) {
@@ -28,5 +31,20 @@ func TestP3InventoryRequiresMatchingPool(t *testing.T) {
 		if _, err := linuxInventoryRow(id, bad); err == nil {
 			t.Fatal("accepted foreign pool receipt")
 		}
+	}
+}
+
+func TestFactoryP3InventoryDoesNotHideReadFailures(t *testing.T) {
+	snapshot := systemcatalog.Snapshot{SchemaVersion: 1, Systems: []systemcatalog.System{{Instance: systemcatalog.Instance{InstanceID: "windows"}}}}
+	if result, err := mergeFactoryP3Inventory(snapshot, nil, os.ErrNotExist); err != nil || len(result.Systems) != 1 {
+		t.Fatalf("missing optional pool must leave Windows rows intact: %+v %v", result, err)
+	}
+	busy := errors.New("pool busy")
+	if _, err := mergeFactoryP3Inventory(snapshot, nil, busy); !errors.Is(err, busy) {
+		t.Fatalf("busy P3 pool was hidden: %v", err)
+	}
+	rows := []systemcatalog.System{{Instance: systemcatalog.Instance{InstanceID: "linux"}}}
+	if result, err := mergeFactoryP3Inventory(snapshot, rows, nil); err != nil || len(result.Systems) != 2 {
+		t.Fatalf("valid P3 rows were not merged: %+v %v", result, err)
 	}
 }

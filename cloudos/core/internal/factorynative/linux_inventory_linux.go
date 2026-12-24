@@ -114,9 +114,6 @@ func appendP3Inventory(ctx context.Context, pool disklayout.InstalledPool, snaps
 }
 
 func appendFactoryP3Inventory(ctx context.Context, snapshot systemcatalog.Snapshot) (systemcatalog.Snapshot, error) {
-	if !FactoryLinuxPoolAvailable(ctx) {
-		return snapshot, nil
-	}
 	var rows []systemcatalog.System
 	err := WithFactoryLinuxPool(ctx, func(id disklayout.LinuxPoolIdentity, dir *os.File, _ int64) error {
 		root, err := os.OpenRoot(fmt.Sprintf("/proc/self/fd/%d", dir.Fd()))
@@ -127,11 +124,7 @@ func appendFactoryP3Inventory(ctx context.Context, snapshot systemcatalog.Snapsh
 		rows, err = readP3Rows(id, root)
 		return err
 	})
-	if err != nil {
-		return systemcatalog.Snapshot{}, fmt.Errorf("不能核对 P3 Linux 库存：%w", err)
-	}
-	snapshot.Systems = append(snapshot.Systems, rows...)
-	return snapshot, nil
+	return mergeFactoryP3Inventory(snapshot, rows, err)
 }
 
 func InspectP3Instance(ctx context.Context, instanceID string) (systemcatalog.System, error) {
