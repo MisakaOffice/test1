@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { Alert as AAlert, Button as AButton, Modal as AModal, Spin as ASpin, Tag as ATag } from "ant-design-vue";
 import { CheckCircleOutlined, DesktopOutlined, ReloadOutlined, WindowsOutlined } from "@ant-design/icons-vue";
 import type { DesktopModel } from "./useDesktop";
@@ -8,6 +9,7 @@ const {
   showDefaultBoot, defaultBoot, defaultBootLoading, defaultBootBusy, defaultBootError, defaultBootNotice,
   defaultBootCandidates, closeDefaultBoot, loadDefaultBoot, setDefaultBoot, clearDefaultBoot, locked, supports
 } = view.model;
+const countdownSeconds = computed(() => Math.max(1, Math.ceil((defaultBoot.value?.timeoutMs ?? 3000) / 1000)));
 </script>
 
 <template>
@@ -16,7 +18,7 @@ const {
     <div class="default-boot-head">
       <div>
         <h3>默认启动系统</h3>
-        <p>重启后将由 UEFI 直接启动所选系统，无需进入 CloudOS 选单。启动前显示 3 秒倒计时，按 HOME 可返回 CloudOS。</p>
+        <p>重启后将由 UEFI 直接启动所选系统，无需进入 CloudOS 选单。启动前显示 {{ countdownSeconds }} 秒倒计时，按 HOME 可返回 CloudOS。</p>
       </div>
       <a-button data-action="default-boot-refresh" :loading="defaultBootLoading" :disabled="!!defaultBootBusy" @click="loadDefaultBoot">
         <template #icon><ReloadOutlined /></template>刷新

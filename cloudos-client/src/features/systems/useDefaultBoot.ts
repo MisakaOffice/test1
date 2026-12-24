@@ -10,8 +10,8 @@ export type DefaultBootStatus = {
   kind?: "windows" | "linux";
   instanceId?: string;
   poolId?: string;
-  slot?: string;
-  mode?: string;
+  slot?: "v0" | "v1";
+  mode?: "restore" | "persist";
   timeoutMs?: number;
   label?: string;
   selectorReady?: boolean;
@@ -29,7 +29,11 @@ export type DefaultBootCandidate = {
 type Context = Pick<ReturnType<typeof useDesktopState>, "props" | "supports"> &
   Pick<ReturnType<typeof useInventory>, "imports">;
 
-function parseStatus(value: unknown): DefaultBootStatus {
+function isInstanceID(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
+}
+
+export function parseDefaultBootStatus(value: unknown): DefaultBootStatus {
   if (!isRecord(value) || typeof value.configured !== "boolean") throw new Error("运行时未返回有效的默认启动状态。");
   const optionalText = (key: string) => value[key] === undefined || typeof value[key] === "string";
   const kind = value.kind;
@@ -38,16 +42,24 @@ function parseStatus(value: unknown): DefaultBootStatus {
     key === "selectorReady" ? value.selectorReady === undefined || typeof value.selectorReady === "boolean" : optionalText(key))) {
     throw new Error("运行时返回的默认启动状态格式无效。");
   }
-  if (value.timeoutMs !== undefined && (typeof value.timeoutMs !== "number" || !Number.isFinite(value.timeoutMs))) {
+  if (value.timeoutMs !== undefined && (typeof value.timeoutMs !== "number" || !Number.isInteger(value.timeoutMs) ||
+    value.timeoutMs < 100 || value.timeoutMs > 10000)) {
     throw new Error("默认启动倒计时格式无效。");
+  }
+  if (value.configured && (
+    (kind !== "windows" && kind !== "linux") || !isInstanceID(value.instanceId) ||
+    (value.slot !== "v0" && value.slot !== "v1") || (value.mode !== "restore" && value.mode !== "persist") ||
+    (kind === "windows" && !isInstanceID(value.poolId))
+  )) {
+    throw new Error("已设置的默认启动状态缺少必要字段或取值无效。");
   }
   return {
     configured: value.configured,
     kind: kind as DefaultBootStatus["kind"],
     instanceId: value.instanceId as string | undefined,
     poolId: value.poolId as string | undefined,
-    slot: value.slot as string | undefined,
-    mode: value.mode as string | undefined,
+    slot: value.slot as DefaultBootStatus["slot"],
+    mode: value.mode as DefaultBootStatus["mode"],
     timeoutMs: value.timeoutMs as number | undefined,
     label: value.label as string | undefined,
     selectorReady: value.selectorReady as boolean | undefined,
@@ -85,7 +97,7 @@ export function useDefaultBoot(context: Context) {
     defaultBootLoading.value = true;
     defaultBootError.value = "";
     try {
-      defaultBoot.value = parseStatus(await requestMaintenance("default-boot-status"));
+      defaultBoot.value = parseDefaultBootStatus(await requestMaintenance("default-boot-status"));
     } catch (cause) {
       defaultBootError.value = maintenanceError(cause);
     } finally {
@@ -110,7 +122,7 @@ export function useDefaultBoot(context: Context) {
     defaultBootBusy.value = candidate.item.instanceId;
     defaultBootError.value = defaultBootNotice.value = "";
     try {
-      defaultBoot.value = parseStatus(await requestMaintenance("default-boot-set", { instanceId: candidate.item.instanceId, kind: candidate.kind }));
+      defaultBoot.value = parseDefaultBootStatus(await requestMaintenance("default-boot-set", { instanceId: candidate.item.instanceId, kind: candidate.kind }));
       defaultBootNotice.value = `已设为默认启动系统：${candidate.item.name}`;
     } catch (cause) {
       defaultBootError.value = maintenanceError(cause);
@@ -124,7 +136,7 @@ export function useDefaultBoot(context: Context) {
     defaultBootBusy.value = "clear";
     defaultBootError.value = defaultBootNotice.value = "";
     try {
-      defaultBoot.value = parseStatus(await requestMaintenance("default-boot-clear"));
+      defaultBoot.value = parseDefaultBootStatus(await requestMaintenance("default-boot-clear"));
       defaultBootNotice.value = "已取消默认启动系统，重启后将进入 CloudOS 系统选单。";
     } catch (cause) {
       defaultBootError.value = maintenanceError(cause);
