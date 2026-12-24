@@ -78,13 +78,20 @@ func withWindowsOperation(ctx context.Context, use func(systemcatalog.Catalog, p
 
 func SelectWindowsInstanceMode(ctx context.Context, id, mode string) error {
 	return withWindowsOperation(ctx, func(catalog systemcatalog.Catalog, _ profile, verify windowsDeploymentCheck) error {
-		return selectWindowsMode(ctx, catalog, id, mode, verify)
+		return applyWindowsInstanceChange(
+			mode == "restore",
+			func() error { return ClearDefaultBootForInstanceLocked(ctx, id) },
+			func() error { return selectWindowsMode(ctx, catalog, id, mode, verify) },
+		)
 	})
 }
 
 func ResolveWindowsInstanceMode(ctx context.Context, request systemcatalog.WindowsResolution) (systemcatalog.Instance, error) {
 	var result systemcatalog.Instance
 	err := withWindowsOperation(ctx, func(catalog systemcatalog.Catalog, registered profile, verify windowsDeploymentCheck) error {
+		if err := ClearDefaultBootForInstanceLocked(ctx, request.InstanceID); err != nil {
+			return err
+		}
 		space := func(required uint64) error {
 			free, err := fastbootCapacity(catalog.BackingDir)
 			if err != nil {

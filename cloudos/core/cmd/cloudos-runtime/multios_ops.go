@@ -132,9 +132,6 @@ func multiosMediaRequest(ctx context.Context, op string, args map[string]json.Ra
 		if err != nil {
 			return nil, true, err
 		}
-		if err := factorynative.ClearDefaultBootForInstance(ctx, row.InstanceID); err != nil {
-			return nil, true, err
-		}
 		_ = requestWindowsPrewarm(ctx, row.InstanceID, row.WindowsMode())
 		return map[string]any{"instanceId": row.InstanceID, "defaultMode": row.WindowsMode(), "defaultSlot": row.DefaultSlot, "v1Revision": row.V1Revision}, true, nil
 	case "pool-win-check", "pool-win-start":
@@ -173,11 +170,6 @@ func multiosMediaRequest(ctx context.Context, op string, args map[string]json.Ra
 		mode, modeErr := maintenanceText(args, "mode")
 		if len(args) != 2 || idErr != nil || !recoveryInstanceID.MatchString(id) || strings.Trim(id, "0") == "" || modeErr != nil || mode != "restore" && mode != "persist" {
 			return nil, true, errors.New("请选择有效的 Windows 实例和还原模式")
-		}
-		if mode == "restore" {
-			if err := factorynative.ClearDefaultBootForInstance(ctx, id); err != nil {
-				return nil, true, err
-			}
 		}
 		if err := factorynative.SelectWindowsInstanceMode(ctx, id, mode); err != nil {
 			return nil, true, err
