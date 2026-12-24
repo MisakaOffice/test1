@@ -40,7 +40,7 @@ func defaultBootLabel(name string) string {
 }
 
 func updateDefaultBootLabel(cfg defaultboot.Config, instanceID, name string) (defaultboot.Config, bool) {
-	if !strings.EqualFold(cfg.InstanceID, instanceID) {
+	if !sameDefaultBootTarget(string(cfg.Kind), cfg.InstanceID, string(defaultboot.KindWindows), instanceID) {
 		return cfg, false
 	}
 	label := defaultBootLabel(name)
@@ -49,6 +49,10 @@ func updateDefaultBootLabel(cfg defaultboot.Config, instanceID, name string) (de
 	}
 	cfg.Label = label
 	return cfg, true
+}
+
+func sameDefaultBootTarget(kind, instanceID, expectedKind, expectedInstanceID string) bool {
+	return kind == expectedKind && strings.EqualFold(instanceID, expectedInstanceID)
 }
 
 func verifyEmptyGrubSelectorBlock(data []byte) error {

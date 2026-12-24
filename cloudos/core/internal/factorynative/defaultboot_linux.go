@@ -477,7 +477,10 @@ func ClearDefaultBoot(ctx context.Context) (DefaultBootStatus, error) {
 	return clearDefaultBootLocked(ctx)
 }
 
-func clearDefaultBootForInstanceLocked(ctx context.Context, instanceID string) error {
+func clearDefaultBootForInstanceLocked(ctx context.Context, instanceID, kind string) error {
+	if kind != string(defaultboot.KindWindows) && kind != string(defaultboot.KindLinux) {
+		return errors.New("默认启动系统类型无效")
+	}
 	status, err := DefaultBootStatusRead(ctx)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -485,24 +488,24 @@ func clearDefaultBootForInstanceLocked(ctx context.Context, instanceID string) e
 		}
 		return err
 	}
-	if !status.Configured || !strings.EqualFold(status.InstanceID, instanceID) {
+	if !status.Configured || !sameDefaultBootTarget(status.Kind, status.InstanceID, kind, instanceID) {
 		return nil
 	}
 	_, err = clearDefaultBootLocked(ctx)
 	return err
 }
 
-func ClearDefaultBootForInstance(ctx context.Context, instanceID string) error {
+func ClearDefaultBootForInstance(ctx context.Context, instanceID, kind string) error {
 	lock, err := acquireLock(ctx)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	return clearDefaultBootForInstanceLocked(ctx, instanceID)
+	return clearDefaultBootForInstanceLocked(ctx, instanceID, kind)
 }
 
-func ClearDefaultBootForInstanceLocked(ctx context.Context, instanceID string) error {
-	return clearDefaultBootForInstanceLocked(ctx, instanceID)
+func ClearDefaultBootForInstanceLocked(ctx context.Context, instanceID, kind string) error {
+	return clearDefaultBootForInstanceLocked(ctx, instanceID, kind)
 }
 
 func RefreshDefaultBootForLinux(ctx context.Context, instanceID string) error {
@@ -564,7 +567,8 @@ func RefreshDefaultBootLabel(ctx context.Context, instanceID, name string) error
 		}
 		return err
 	}
-	if !status.Configured || !strings.EqualFold(status.InstanceID, instanceID) || status.Label == defaultBootLabel(name) {
+	if !status.Configured || status.Kind != string(defaultboot.KindWindows) ||
+		!strings.EqualFold(status.InstanceID, instanceID) || status.Label == defaultBootLabel(name) {
 		return nil
 	}
 	return withBootESPWrite(ctx, func(espRoot *os.Root) error {

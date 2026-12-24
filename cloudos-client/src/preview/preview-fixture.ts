@@ -193,8 +193,8 @@ function menuMaintenance(systems: CloudOSSystem[], instances: PreviewInstance[],
   const fail = (message: string): MaintenanceReply => ({ ok: false, message });
   let defaultBoot: { configured: boolean; kind?: "windows" | "linux"; instanceId?: string; poolId?: string; slot?: string; mode?: string; timeoutMs?: number; label?: string; selectorReady: boolean } = { configured: false, selectorReady: true };
   const defaultBootStatus = () => ({ ...defaultBoot });
-  const clearDefaultBootFor = (instanceId: string) => {
-    if (defaultBoot.configured && defaultBoot.instanceId === instanceId) defaultBoot = { configured: false, selectorReady: true };
+  const clearDefaultBootFor = (kind: "windows" | "linux", instanceId: string) => {
+    if (defaultBoot.configured && defaultBoot.kind === kind && defaultBoot.instanceId === instanceId) defaultBoot = { configured: false, selectorReady: true };
   };
   function row(item: PreviewInstance) {
     const { instanceId, name, osType, revision } = item;
@@ -221,15 +221,15 @@ function menuMaintenance(systems: CloudOSSystem[], instances: PreviewInstance[],
       case "status": return success({ environment: "installed", capabilities: systems.length ? menuCapabilities : [...menuCapabilities.filter(cap => !cap.startsWith("pool-win-") && cap !== "pool-deploy-boot"), "lan-windows-first-install"], disks: [] });
       case "default-boot-status": return success(defaultBootStatus());
       case "default-boot-set": {
-        const item = instances.find(entry => entry.instanceId === instanceId);
+        const targetKind = kind === "linux" ? "linux" : kind === "windows" ? "windows" : undefined;
+        if (!targetKind) return fail("默认启动系统类型无效");
+        const item = instances.find(entry => entry.instanceId === instanceId && entry.osType === targetKind);
         if (!item) return fail("未找到此预览实例。");
         if (item.osType === "windows") {
           if (!item.deployed) return fail("请先部署 Windows 独立引导，再设为默认启动");
           if ((item.defaultMode ?? "restore") !== "persist") return fail("Windows 默认启动仅支持不还原模式，请先切换为不还原模式");
         }
         if (item.osType === "linux" && item.draft) return fail("Linux 系统有未处理的更新草稿，请先完成或放弃草稿");
-        const targetKind = item.osType === "linux" ? "linux" : "windows";
-        if (kind !== targetKind) return fail("默认启动系统类型无效");
         defaultBoot = {
           configured: true, kind: targetKind, instanceId, slot: item.osType === "linux" ? item.slot : item.slot.toUpperCase(),
           mode: item.osType === "linux" ? item.mode : "persist", timeoutMs: 3000, label: item.name, selectorReady: true
@@ -302,7 +302,7 @@ function menuMaintenance(systems: CloudOSSystem[], instances: PreviewInstance[],
       const info = row(item);
       if (!info.canDelete) return fail(info.deleteReason);
       if (bound) delete bound.boundInstanceId;
-      clearDefaultBootFor(instanceId);
+      clearDefaultBootFor(isLinux ? "linux" : "windows", instanceId);
       instances.splice(instances.indexOf(item), 1);
       return isLinux ? success({ instanceId, status: "deleted" }) : inventory();
     }
@@ -322,7 +322,7 @@ function menuMaintenance(systems: CloudOSSystem[], instances: PreviewInstance[],
           if (!item.deployed) return fail("请先模拟部署独立引导。");
           if (mode !== "persist" && mode !== "restore") return fail("Windows 启动模式无效。");
           if (mode === "restore" && item.unmerged) return fail("存在未合并的更改，不能切回还原。更改已保留。");
-          if (mode === "restore") clearDefaultBootFor(instanceId);
+          if (mode === "restore") clearDefaultBootFor("windows", instanceId);
           if (mode === "persist") item.activeId ??= nextId().repeat(2);
           else delete item.activeId;
           item.defaultMode = mode;
@@ -338,7 +338,7 @@ function menuMaintenance(systems: CloudOSSystem[], instances: PreviewInstance[],
           item.defaultMode = result.defaultMode;
           delete item.activeId;
           delete item.unmerged;
-          clearDefaultBootFor(instanceId);
+          clearDefaultBootFor("windows", instanceId);
           return success(result);
         }
         case "pool-win-check": case "pool-win-start": case "pool-win-warm":
@@ -377,14 +377,14 @@ function menuMaintenance(systems: CloudOSSystem[], instances: PreviewInstance[],
           delete item.persistentSlot;
         }
         item.mode = mode;
-        if (defaultBoot.configured && defaultBoot.instanceId === instanceId) {
+        if (defaultBoot.configured && defaultBoot.kind === "linux" && defaultBoot.instanceId === instanceId) {
           defaultBoot = { ...defaultBoot, slot: item.slot, mode: item.mode, label: item.name };
         }
         break;
       case "pool-p3-slot":
         if (item.draft || (slot !== "v0" && !(slot === "v1" && hasV1))) return fail("此还原点不可切换。");
         item.slot = slot;
-        if (defaultBoot.configured && defaultBoot.instanceId === instanceId) {
+        if (defaultBoot.configured && defaultBoot.kind === "linux" && defaultBoot.instanceId === instanceId) {
           defaultBoot = { ...defaultBoot, slot: item.slot, label: item.name };
         }
         break;
@@ -397,7 +397,7 @@ function menuMaintenance(systems: CloudOSSystem[], instances: PreviewInstance[],
           }
           delete item.draft;
         } else return fail("没有可处理的草稿。");
-        if (action === "begin") clearDefaultBootFor(instanceId);
+        if (action === "begin") clearDefaultBootFor("linux", instanceId);
         break;
       case "pool-p3-check": case "pool-p3-start":
         if (source !== "linux-p3") return fail("请核对 Linux 实例来源。");

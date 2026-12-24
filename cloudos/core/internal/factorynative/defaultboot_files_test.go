@@ -153,6 +153,27 @@ func TestUpdateDefaultBootLabelMatchesOnlyTargetInstance(t *testing.T) {
 	if _, changed := updateDefaultBootLabel(next, current, "新名称"); changed {
 		t.Fatal("unchanged label rewrote configuration")
 	}
+	linuxSameID := cfg
+	linuxSameID.Kind = defaultboot.KindLinux
+	if next, changed := updateDefaultBootLabel(linuxSameID, current, "新名称"); changed || next != linuxSameID {
+		t.Fatalf("Windows rename changed a Linux default boot with the same ID: %#v", next)
+	}
+}
+
+func TestSameDefaultBootTargetRequiresKindAndInstance(t *testing.T) {
+	const (
+		current = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		other   = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	)
+	if !sameDefaultBootTarget("windows", current, "windows", current) {
+		t.Fatal("matching target was rejected")
+	}
+	if sameDefaultBootTarget("windows", current, "linux", current) {
+		t.Fatal("same ID in another system pool matched")
+	}
+	if sameDefaultBootTarget("windows", current, "windows", other) {
+		t.Fatal("different instance matched")
+	}
 }
 
 func TestRetryBootESPWriteRetriesForegroundContention(t *testing.T) {

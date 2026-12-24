@@ -32,11 +32,11 @@ func ClearDefaultBoot(context.Context) (DefaultBootStatus, error) {
 	return DefaultBootStatus{}, errors.ErrUnsupported
 }
 
-func ClearDefaultBootForInstance(context.Context, string) error {
+func ClearDefaultBootForInstance(context.Context, string, string) error {
 	return errors.ErrUnsupported
 }
 
-func ClearDefaultBootForInstanceLocked(context.Context, string) error {
+func ClearDefaultBootForInstanceLocked(context.Context, string, string) error {
 	return errors.ErrUnsupported
 }
 
