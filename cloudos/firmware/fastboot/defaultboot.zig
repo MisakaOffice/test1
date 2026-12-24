@@ -130,11 +130,17 @@ fn drawCountdown(conf: *const bc.Config, s: *const gfx.Screen, frame: *const Fra
     }
 }
 
+fn homeHint(buffer: []u8, timeout_ms: u32) []const u8 {
+    const seconds: u32 = (timeout_ms + 999) / 1000;
+    return std.fmt.bufPrint(buffer, "{d} 秒内按 Home 键返回 CloudOS", .{seconds}) catch "按 Home 键返回 CloudOS";
+}
+
 fn renderIdle(conf: *const bc.Config, s: *const gfx.Screen, frame: *const Frame) void {
     s.clear(palette.background);
     drawCentered(s, frame.title_y, "CloudOS 默认启动", 2, palette.title);
     drawCentered(s, frame.label_y, conf.label, frame.label_scale, palette.label);
-    drawCentered(s, frame.hint_y, "3 秒内按 Home 键返回 CloudOS", 1, palette.hint);
+    var hint_buffer: [64]u8 = undefined;
+    drawCentered(s, frame.hint_y, homeHint(&hint_buffer, conf.timeout_ms), 1, palette.hint);
     drawCountdown(conf, s, frame, conf.timeout_ms);
 }
 
@@ -180,26 +186,17 @@ fn fileExists(root: *efi.protocol.File, name: [:0]const u16) bool {
 
 fn findEsp() !Esp {
     const boot = efi.system_table.boot_services.?;
-    const handles = try boot.locateHandleBuffer(.{ .by_protocol = &efi.protocol.SimpleFileSystem.guid }) orelse return error.NoEsp;
-    defer boot.freePool(@ptrCast(handles.ptr)) catch {};
-    for (handles) |handle| {
-        const fs = try boot.handleProtocol(efi.protocol.SimpleFileSystem, handle) orelse continue;
-        const root = fs.openVolume() catch continue;
-        if (!fileExists(root, conf_path) and !fileExists(root, wide("\\EFI\\CloudOS\\defaultboot.efi"))) {
-            root.close() catch {};
-            continue;
-        }
-        const path = try boot.handleProtocol(efi.protocol.DevicePath, handle) orelse {
-            root.close() catch {};
-            continue;
-        };
-        const prefix = espPrefix(path) catch {
-            root.close() catch {};
-            continue;
-        };
-        return .{ .root = root, .prefix = prefix };
+    const loaded = try boot.handleProtocol(efi.protocol.LoadedImage, efi.handle) orelse return error.NoImage;
+    const device = loaded.device_handle orelse return error.NoDevice;
+    const path = try boot.handleProtocol(efi.protocol.DevicePath, device) orelse return error.NoPath;
+    const prefix = try espPrefix(path);
+    const fs = try boot.handleProtocol(efi.protocol.SimpleFileSystem, device) orelse return error.NoFs;
+    const root = try fs.openVolume();
+    if (!fileExists(root, conf_path) and !fileExists(root, wide("\\EFI\\CloudOS\\defaultboot.efi"))) {
+        root.close() catch {};
+        return error.NoEsp;
     }
-    return error.NoEsp;
+    return .{ .root = root, .prefix = prefix };
 }
 
 fn logLine(text: []const u8) void {
@@ -239,7 +236,7 @@ fn writeEnvValue(root: *efi.protocol.File, name: [:0]const u16, key: []const u8,
 }
 
 fn readEnvBlock(root: *efi.protocol.File, name: [:0]const u16, block: *[1024]u8) !bool {
-    const file = root.open(name.ptr, .read_write, .{}) catch |err| switch (err) {
+    const file = root.open(name.ptr, .read, .{}) catch |err| switch (err) {
         error.NotFound => return false,
         else => return err,
     };
@@ -328,7 +325,7 @@ fn readKey(keyboard: *efi.protocol.SimpleTextInput) !?bool {
 
 fn waitForHomeOrTimeout(root: *efi.protocol.File, prefix: []const u8, conf: *const bc.Config, frame: *const Frame) !bool {
     const boot = efi.system_table.boot_services.?;
-    const keyboard = efi.system_table.con_in orelse return false;
+    const keyboard = efi.system_table.con_in;
     var remaining: u32 = conf.timeout_ms;
     var shown_seconds: u32 = std.math.maxInt(u32);
     var line: [160]u8 = undefined;
@@ -343,10 +340,12 @@ fn waitForHomeOrTimeout(root: *efi.protocol.File, prefix: []const u8, conf: *con
                 show(text);
             }
         }
-        if (try readKey(keyboard)) |home| {
-            if (home) {
-                if (screen == null) show("\r\n");
-                return true;
+        if (keyboard) |input| {
+            if (try readKey(input)) |home| {
+                if (home) {
+                    if (screen == null) show("\r\n");
+                    return true;
+                }
             }
         }
         const step: u32 = @min(remaining, 100);
@@ -406,7 +405,10 @@ fn run() !void {
     } else {
         show("CloudOS 默认启动\r\n");
         show(conf.label);
-        show("\r\n3 秒内按 Home 键返回 CloudOS\r\n");
+        var hint_buffer: [64]u8 = undefined;
+        show("\r\n");
+        show(homeHint(&hint_buffer, conf.timeout_ms));
+        show("\r\n");
     }
     logRoot(root, if (efi.system_table.con_in != null) "run: countdown with keyboard" else "run: countdown without keyboard");
     if (try waitForHomeOrTimeout(root, prefix, &conf, &frame)) {
