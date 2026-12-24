@@ -260,9 +260,6 @@ func multiosMediaRequest(ctx context.Context, op string, args map[string]json.Ra
 		if len(args) != 1 || err != nil || !recoveryInstanceID.MatchString(id) {
 			return nil, true, errors.New("无效的 Linux 实例 ID")
 		}
-		if clearErr := factorynative.ClearDefaultBootForInstance(ctx, id); clearErr != nil {
-			return nil, true, clearErr
-		}
 		err = factorynative.DeleteP3Instance(ctx, id)
 		return map[string]string{"instanceId": id, "status": "deleted"}, true, err
 	case "pool-p3-export", "pool-p3-update-preview":

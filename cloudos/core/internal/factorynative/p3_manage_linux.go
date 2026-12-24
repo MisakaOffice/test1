@@ -255,10 +255,11 @@ func SwitchP3Mode(ctx context.Context, instanceID, mode, action string) (systemc
 
 func DeleteP3Instance(ctx context.Context, instanceID string) error {
 	err := withLockedP3StoreWithCache(ctx, true, func(_ disklayout.LinuxPoolIdentity, root *os.Root, _ string, _ int64, cache *linuxstore.CachePool, _ string) error {
-		if err := verifyP3Receipt(root, instanceID); err != nil {
-			return err
-		}
-		return linuxstore.DeleteWithCache(root, instanceID, cache)
+		return deleteP3InstanceGuarded(
+			func() error { return verifyP3Receipt(root, instanceID) },
+			func() error { return clearDefaultBootForInstanceLocked(ctx, instanceID) },
+			func() error { return linuxstore.DeleteWithCache(root, instanceID, cache) },
+		)
 	})
 	if err != nil {
 		return err
