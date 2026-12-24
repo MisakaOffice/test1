@@ -20,7 +20,12 @@ CLIENT = "opt/tci/cloudos/admin-client"
 LIBEXEC = "usr/local/libexec"
 RUNTIME = f"{LIBEXEC}/cloudos-runtime"
 HELPER = f"{LIBEXEC}/cloudos-factory-native"
+FACTORY_EFI = f"{LIBEXEC}/cloudos-factory.efi"
+FACTORY_SUM = FACTORY_EFI + ".sha256"
+DEFAULTBOOT_EFI = f"{LIBEXEC}/cloudos-defaultboot.efi"
+DEFAULTBOOT_SUM = DEFAULTBOOT_EFI + ".sha256"
 SYSTEMS = f"{LIBEXEC}/cloudos-systems"
+LINUX_HELPERS = (f"{LIBEXEC}/cloudos-linux-root", f"{LIBEXEC}/cloudos-linux-shutdown")
 PROFILE = "etc/tci/factory-native.json"
 LAN_FIRST_INSTALL = "etc/tci/lan-first-install.json"
 LAN_BOOT = "etc/tci/lan-first-install-boot"
@@ -42,6 +47,7 @@ PROFILE_FIELDS = {
 }
 LAN_TEMPLATE_FIELDS = {"templateDiskGuid", "templateEspPartUuid", "templateCachePartUuid"}
 LAN_BOOT_PINS = {"bootmgfw.efi": "bootManagerSha256", "BCD": "bcdTemplateSha256"}
+COLD_BCD_SHA256 = "4cc64731c910d11f74173f35674fe68b9b51df4e3f94e917353eb8521762af0b"
 LAN_POLICY_FIELDS = (PROFILE_FIELDS - {"baseSha256", "blankSha256"}) | LAN_TEMPLATE_FIELDS | set(LAN_BOOT_PINS.values())
 LAN_VERBS = ("interfaces", "status", "enter", "accept", "reject", "cancel", "leave", "discard", "discover", "lookup", "send", "reference")
 UUID_TEXT = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.I | re.ASCII)
@@ -85,6 +91,24 @@ ExecStart=/usr/bin/startx /usr/bin/openbox-session -- :1 vt2 -keeptty -nolisten 
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+READY_UNIT = """[Unit]
+Description=CloudOS single-use Windows restore preparation for %i
+After=cloudos-gui.service
+ConditionPathExists=/etc/tci/factory-native.json
+
+[Service]
+Type=simple
+UMask=0077
+ExecStartPre=/usr/bin/sleep 11
+ExecStart=/usr/local/libexec/cloudos-runtime internal-prepare-restore %i
+Restart=no
+KillMode=mixed
+TimeoutStopSec=20
 
 [Install]
 WantedBy=multi-user.target
@@ -223,9 +247,38 @@ def blank_policy_system_id(payload, *, boot_assets=None):
 
 def grub_config(root_uuid):
     root_uuid = fs_uuid(root_uuid)
-    return f'''set superusers=""
+    return f'''set quiet=1
+set superusers=""
 set default=0
 set timeout=0
+set cloud_esp=""
+if regexp --set=1:cloud_esp '^\\(([^)]+)\\)/EFI/CloudOS$' "$prefix"; then
+    set cloud_esp="(${{cloud_esp}})"
+fi
+if [ -n "$cloud_esp" ]; then
+    set defaultboot_env="${{cloud_esp}}/EFI/CloudOS/defaultboot.env"
+    set defaultboot_conf="${{cloud_esp}}/EFI/CloudOS/defaultboot.conf"
+    set defaultboot_efi="${{cloud_esp}}/EFI/CloudOS/defaultboot.efi"
+    set defaultboot_skip=""
+    set skip=""
+    if [ -f "$defaultboot_env" ]; then
+        if load_env -f "$defaultboot_env" skip; then
+            if [ "$skip" = "1" ]; then
+                set defaultboot_skip="1"
+                set skip=""
+                save_env -f "$defaultboot_env" skip
+            fi
+        fi
+    fi
+    if [ -z "$defaultboot_skip" ]; then
+        if [ -f "$defaultboot_conf" ]; then
+            if [ -f "$defaultboot_efi" ]; then
+                chainloader "$defaultboot_efi"
+                boot
+            fi
+        fi
+    fi
+fi
 menuentry 'CloudOS GUI' --unrestricted {{
     if search --no-floppy --fs-uuid --set=root {root_uuid}; then
         if linux /{P3_BOOT}/vmlinuz root=UUID={root_uuid} rootfstype=ext4 ro boot=local noresume panic=15 systemd.unit=multi-user.target; then
@@ -250,14 +303,22 @@ def sudoers(system_id, image_updates=False, *, blank_system_id=None, lan=None):
     commands += tuple(f"maintenance systems-{verb}" for verb in ("list", "rename", "default", "delete"))
     first_install = blank_system_id is not None
     commands += tuple(f"maintenance pool-{verb}" for verb in ("inventory", "list", "delete", "rename", "devices", "files", "preview", "add"))
-    commands += ("maintenance pool-recover", "maintenance factory-rename")
-    if not first_install:
-        commands += (f"desktop-mode {args} --mode keep", f"desktop-mode {args} --mode restore --snapshot factory-baseline")
+    commands += (
+        "maintenance pool-recover", "maintenance pool-inspect", "maintenance pool-deploy-boot", "maintenance factory-rename",
+        "maintenance default-boot-status", "maintenance default-boot-set", "maintenance default-boot-clear",
+        "maintenance pool-datadisk-list", "maintenance pool-datadisk-create", "maintenance pool-datadisk-bind", "maintenance pool-datadisk-unbind",
+        "maintenance pool-win-warm", "maintenance pool-win-check", "maintenance pool-win-start", "maintenance pool-win-return", "maintenance pool-win-slot",
+        "maintenance pool-win-mode", "maintenance pool-win-resolve", "maintenance pool-cache-repair",
+        "maintenance pool-p3-check", "maintenance pool-p3-start", "maintenance pool-p3-layers", "maintenance pool-p3-rename",
+        "maintenance pool-p3-slot", "maintenance pool-p3-mode", "maintenance pool-p3-draft", "maintenance pool-p3-delete",
+        "maintenance pool-p3-export", "maintenance pool-p3-update-preview", "maintenance pool-p3-update",
+    )
+    commands += (f"desktop-mode {args} --mode keep", f"desktop-mode {args} --mode restore --snapshot factory-baseline")
     if first_install or (image_updates if lan is None else lan):
         commands += tuple(f"desktop-lan {verb}" for verb in LAN_VERBS)
     if image_updates or first_install:
         commands += tuple(f"desktop-image {args} --operation {action}" for action in
-                          ("update", "resume", "publish", "discard", "rollback"))
+                          ("update", "resume", "publish", "discard", "persist-publish", "persist-discard", "rollback", "reclaim", "compact-base", "compact-base-rollback"))
         system = registered_id.replace(".", "[.]")
         device, job, token = "media-[0-9a-f]{64}", "[0-9a-f]{32}", "[0-9a-f]{64}"
         filename = r"[A-Za-z0-9][A-Za-z0-9._-]{0\,127}[.]cloudos[.](qcow2|index)"
@@ -274,6 +335,8 @@ def under(path, prefix):
 
 def keep_base_path(path):
     if any(under(path, prefix) for prefix in EXCLUDED):
+        return False
+    if re.search(r"(?:^|/)(?:guestool|cloudos-agent)(?:[./-]|$)", path, re.IGNORECASE):
         return False
     if re.fullmatch(r"etc/rc[0-6S]\.d/[SK]\d+(?:ssh|live-tools)", path):
         return False
@@ -458,6 +521,7 @@ def base_entries(root_uuid, inputs):
         "etc/sudoers": as_file(sudoers(None), 0o440),
         f"{UNITS}/cloudos-gui-session.service": as_file(SESSION_UNIT),
         f"{UNITS}/cloudos-gui.service": as_file(GUI_UNIT),
+        f"{UNITS}/cloudos-ready@.service": as_file(READY_UNIT),
         "etc/systemd/logind.conf.d/90-cloudos-gui.conf": as_file("[Login]\nNAutoVTs=0\nReserveVT=0\n"),
         **{f"{P3_BOOT}/{name}": (path, 0o644) for name, path in inputs.items()},
     }
@@ -511,15 +575,162 @@ def extract_member(iso, member, destination, tar):
         raise ValueError(f"empty ISO member: {member}")
 
 
-def check_efi(data, description):
+def efi_header(data, description):
     if len(data) < 256 or data[:2] != b"MZ":
         raise ValueError(f"not a UEFI image: {description}")
     offset = struct.unpack_from("<I", data, 60)[0]
     if offset + 176 > len(data) or data[offset:offset + 6] != b"PE\0\0\x64\x86":
         raise ValueError(f"not an x64 UEFI image: {description}")
+    if struct.unpack_from("<H", data, offset + 92)[0] != 10:
+        raise ValueError(f"not a UEFI application: {description}")
+    return offset
+
+
+def check_efi(data, description):
+    offset = efi_header(data, description)
     certificate, size = struct.unpack_from("<II", data, offset + 168)
-    if struct.unpack_from("<H", data, offset + 92)[0] != 10 or not certificate or not size or certificate + size > len(data):
+    if not certificate or not size or certificate + size > len(data):
         raise ValueError(f"expected a signed UEFI application: {description}")
+
+
+def check_factory_efi(data):
+    offset = efi_header(data, FACTORY_EFI)
+    if (offset < 64 or offset + 264 > len(data) or struct.unpack_from("<H", data, offset + 20)[0] != 240 or
+            struct.unpack_from("<H", data, offset + 24)[0] != 0x20b or
+            struct.unpack_from("<I", data, offset + 132)[0] != 16 or any(data[offset + 168:offset + 176])):
+        raise ValueError("expected unsigned PE32+ factory EFI")
+    sections = struct.unpack_from("<H", data, offset + 6)[0]
+    entry = struct.unpack_from("<I", data, offset + 40)[0]
+    end = offset + 264 + 40 * sections
+    if not 1 <= sections <= 96 or end > len(data):
+        raise ValueError("invalid factory EFI section table")
+    executable = False
+    for section in range(offset + 264, end, 40):
+        virtual_size, address, size, start = struct.unpack_from("<IIII", data, section + 8)
+        flags = struct.unpack_from("<I", data, section + 36)[0]
+        if size and (start < end or start + size > len(data)):
+            raise ValueError("invalid factory EFI section bounds")
+        if flags & 0x20000000 and address <= entry < address + min(virtual_size, size):
+            executable = True
+    if not entry or not executable:
+        raise ValueError("invalid factory EFI entry point")
+    required = ("CloudOSFactoryOnce", r"\EFI\CloudOS\FactoryDirect\permit.bin", "SecureBoot")
+    if any((name + "\0").encode("utf-16le") not in data for name in required) or "CloudOSDirectLab".encode("utf-16le") in data:
+        raise ValueError("wrong factory EFI handoff protocol")
+
+
+def check_defaultboot_efi(data):
+    offset = efi_header(data, DEFAULTBOOT_EFI)
+    if (offset < 64 or offset + 264 > len(data) or struct.unpack_from("<H", data, offset + 20)[0] != 240 or
+            struct.unpack_from("<H", data, offset + 24)[0] != 0x20b or
+            struct.unpack_from("<I", data, offset + 132)[0] != 16 or any(data[offset + 168:offset + 176])):
+        raise ValueError("expected unsigned PE32+ default-boot selector EFI")
+    sections = struct.unpack_from("<H", data, offset + 6)[0]
+    entry = struct.unpack_from("<I", data, offset + 40)[0]
+    end = offset + 264 + 40 * sections
+    if not 1 <= sections <= 96 or end > len(data):
+        raise ValueError("invalid default-boot selector EFI section table")
+    executable = False
+    for section in range(offset + 264, end, 40):
+        virtual_size, address, size, start = struct.unpack_from("<IIII", data, section + 8)
+        flags = struct.unpack_from("<I", data, section + 36)[0]
+        if size and (start < end or start + size > len(data)):
+            raise ValueError("invalid default-boot selector EFI section bounds")
+        if flags & 0x20000000 and address <= entry < address + min(virtual_size, size):
+            executable = True
+    if not entry or not executable:
+        raise ValueError("invalid default-boot selector EFI entry point")
+    required = ("\\EFI\\CloudOS\\defaultboot.conf", "CloudOS 默认启动", "3 秒内按 Home 键返回 CloudOS")
+    if any(name.encode("utf-16le") not in data and name.encode() not in data for name in required):
+        raise ValueError("wrong default-boot selector protocol")
+
+
+def stage_instance_boot(root, manager, cold, pin):
+    assets = {}
+    for name, source, expected in (("bootmgfw.efi", manager, pin), ("cold.bcd", cold, COLD_BCD_SHA256)):
+        if not source.is_file() or source.is_symlink() or not 512 <= source.stat().st_size <= 16 << 20:
+            raise ValueError(f"invalid instance boot file: {source}")
+        data = source.read_bytes()
+        if hashlib.sha256(data).hexdigest() != expected.lower():
+            raise ValueError(f"instance boot SHA-256 mismatch: {source}")
+        assets[name] = data
+    check_efi(assets["bootmgfw.efi"], manager)
+    destination = root / "etc/tci/instance-boot"
+    destination.mkdir(parents=True, mode=0o700)
+    for name, data in assets.items():
+        path = destination / name
+        with path.open("xb") as stream:
+            stream.write(data)
+        path.chmod(0o600)
+    return pin.lower()
+
+
+def stage_factory_efi(root):
+    firmware = Path(__file__).resolve().parents[2] / "firmware"
+    destination = root / FACTORY_EFI
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as directory:
+        binary = Path(directory) / destination.name
+        subprocess.run(["zig", "build-exe", "fastboot/factory.zig", "uefi/ntfs_source.c", "uefi/layerboot.c",
+                        "-I", "uefi", "-target", "x86_64-uefi", "-O", "ReleaseSmall", f"-femit-bin={binary}"],
+                       cwd=firmware, check=True, stdout=sys.stderr)
+        data = binary.read_bytes()
+    check_factory_efi(data)
+    pin = hashlib.sha256(data).hexdigest()
+    for path, payload in ((destination, data), (root / FACTORY_SUM, (pin + "\n").encode())):
+        with path.open("xb") as stream:
+            stream.write(payload)
+        path.chmod(0o644)
+    return pin
+
+
+def stage_defaultboot_efi(root):
+    firmware = Path(__file__).resolve().parents[2] / "firmware"
+    destination = root / DEFAULTBOOT_EFI
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as directory:
+        binary = Path(directory) / destination.name
+        subprocess.run(["zig", "build-exe", "fastboot/defaultboot.zig",
+                        "-target", "x86_64-uefi", "-O", "ReleaseSmall", f"-femit-bin={binary}"],
+                       cwd=firmware, check=True, stdout=sys.stderr)
+        data = binary.read_bytes()
+    check_defaultboot_efi(data)
+    pin = hashlib.sha256(data).hexdigest()
+    for path, payload in ((destination, data), (root / DEFAULTBOOT_SUM, (pin + "\n").encode())):
+        with path.open("xb") as stream:
+            stream.write(payload)
+        path.chmod(0o644)
+    return pin
+
+
+def factory_payload(helper_path, helper):
+    binary, receipt = (helper_path.with_name(PurePosixPath(name).name) for name in (FACTORY_EFI, FACTORY_SUM))
+    if not any(path.exists() or path.is_symlink() for path in (binary, receipt)):
+        return {}
+    for path in (binary, receipt):
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"missing or unsafe factory EFI input: {path}")
+    data = binary.read_bytes()
+    check_factory_efi(data)
+    pin = hashlib.sha256(data).hexdigest().encode()
+    if receipt.read_bytes() != pin + b"\n" or pin + b"\0" not in helper:
+        raise ValueError("factory EFI, receipt and helper SHA-256 must match")
+    return {FACTORY_EFI: data, FACTORY_SUM: pin + b"\n"}
+
+
+def defaultboot_payload(helper_path):
+    binary, receipt = (helper_path.with_name(PurePosixPath(name).name) for name in (DEFAULTBOOT_EFI, DEFAULTBOOT_SUM))
+    if not any(path.exists() or path.is_symlink() for path in (binary, receipt)):
+        return {}
+    for path in (binary, receipt):
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"missing or unsafe default-boot selector input: {path}")
+    data = binary.read_bytes()
+    check_defaultboot_efi(data)
+    pin = hashlib.sha256(data).hexdigest().encode()
+    if receipt.read_bytes() != pin + b"\n":
+        raise ValueError("default-boot selector and receipt SHA-256 must match")
+    return {DEFAULTBOOT_EFI: data, DEFAULTBOOT_SUM: pin + b"\n"}
 
 
 def write_receipt(output, manifest):
@@ -553,7 +764,9 @@ def verify(directory, required=None, *, expected_p3_uuid=None):
 
 
 def p3_file_mode(name):
-    if name in (RUNTIME, HELPER, SYSTEMS):
+    if name in (FACTORY_EFI, FACTORY_SUM, DEFAULTBOOT_EFI, DEFAULTBOOT_SUM):
+        return 0o644
+    if name in (RUNTIME, HELPER, SYSTEMS, *LINUX_HELPERS):
         return 0o755
     if name in ("usr/local/sbin/cloudos-image-authorize", "usr/local/sbin/cloudos-lan-provision"):
         return 0o700
@@ -572,6 +785,12 @@ def verify_p3_update(path, manifest):
     inputs = manifest.get("inputs")
     if not isinstance(inputs, dict) or not {RUNTIME, HELPER, "etc/sudoers"} <= inputs.keys():
         raise ValueError("incomplete P3-only input hashes")
+    if any(name in inputs for name in LINUX_HELPERS) and not all(name in inputs for name in LINUX_HELPERS):
+        raise ValueError("incomplete Linux boot helper pair")
+    if (FACTORY_EFI in inputs) != (FACTORY_SUM in inputs):
+        raise ValueError("incomplete factory EFI pair")
+    if (DEFAULTBOOT_EFI in inputs) != (DEFAULTBOOT_SUM in inputs):
+        raise ValueError("incomplete default-boot selector pair")
     allowed_dirs = set()
     modes = {}
     for name, expected in inputs.items():
@@ -695,11 +914,25 @@ def build_update(args, output):
         inputs[PROFILE] = args.profile.read_bytes()
         system_id = profile_system_id(inputs[PROFILE])
     files = {path: (payload, 0o755 if path in (RUNTIME, HELPER) else 0o600) for path, payload in inputs.items()}
+    for name, data in factory_payload(args.helper, inputs[HELPER]).items():
+        inputs[name] = data
+        files[name] = (data, p3_file_mode(name))
+    for name, data in defaultboot_payload(args.helper).items():
+        inputs[name] = data
+        files[name] = (data, p3_file_mode(name))
     systems = getattr(args, "systems_helper", None)
     if systems is not None:
         inputs[SYSTEMS] = systems.read_bytes()
         linux_amd64(inputs[SYSTEMS], SYSTEMS)
         files[SYSTEMS] = (inputs[SYSTEMS], 0o755)
+    linux_helpers = getattr(args, "linux_helpers", None)
+    if linux_helpers is None and systems is not None and b"pool-p3-update-preview" in inputs[RUNTIME]:
+        linux_helpers = systems.parent
+    if linux_helpers is not None:
+        for name in LINUX_HELPERS:
+            inputs[name] = (linux_helpers / PurePosixPath(name).name).read_bytes()
+            linux_amd64(inputs[name], name)
+            files[name] = (inputs[name], 0o755)
     updated_client = getattr(args, "image_client", None)
     debug_actions = getattr(args, "debug_image_actions", False)
     check_image_debug_build(inputs[RUNTIME], debug_actions)
@@ -764,6 +997,14 @@ def publish(destination, build):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Build CloudOS ext4-root file payloads; never mount or modify disks.")
     commands = parser.add_subparsers(dest="command", required=True)
+    stage = commands.add_parser("stage-factory-efi", help="build the unsigned factory application and print its SHA-256")
+    stage.add_argument("--root", type=Path, required=True)
+    defaultboot = commands.add_parser("stage-defaultboot-efi", help="build the unsigned default-boot selector and print its SHA-256")
+    defaultboot.add_argument("--root", type=Path, required=True)
+    instance = commands.add_parser("stage-instance-boot", help="stage operator-provided Windows boot assets")
+    for name in ("root", "manager", "cold"):
+        instance.add_argument(f"--{name}", type=Path, required=True)
+    instance.add_argument("--sha256", required=True)
     base = commands.add_parser("base", help="freeze a full GUI P3 tar and its private ESP files")
     for name in ("iso", "squashfs", "client", "out"):
         base.add_argument(f"--{name}", type=Path, required=True)
@@ -787,6 +1028,7 @@ def main(argv=None):
     update.add_argument("--qa-logs", action="store_true")
     update.add_argument("--image-client", type=Path, help="build with the incremental baseline Electron bundle")
     update.add_argument("--systems-helper", type=Path, help="include the installed system catalog helper for the maintenance GUI")
+    update.add_argument("--linux-helpers", type=Path, help="directory containing cloudos-linux-root and cloudos-linux-shutdown")
     update.add_argument("--image-authorizer", type=Path, help=argparse.SUPPRESS)
     update.add_argument("--debug-image-actions", action="store_true", help="label a cloudos_image_debug runtime as a non-production image update")
     verify_parser = commands.add_parser("verify", help="verify every SHA-256 in a release directory")
@@ -794,6 +1036,15 @@ def main(argv=None):
     verify_parser.add_argument("--expected-p3-uuid", help="require a P3-only update bound to this observed ext4 UUID")
     args = parser.parse_args(argv)
     try:
+        if args.command == "stage-instance-boot":
+            print(stage_instance_boot(args.root, args.manager, args.cold, args.sha256))
+            return 0
+        if args.command == "stage-factory-efi":
+            print(stage_factory_efi(args.root))
+            return 0
+        if args.command == "stage-defaultboot-efi":
+            print(stage_defaultboot_efi(args.root))
+            return 0
         if args.command == "base":
             publish(args.out, lambda output, scratch: build_base(args, output, scratch))
         elif args.command == "package":

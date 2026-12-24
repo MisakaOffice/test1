@@ -1,10 +1,18 @@
+param([ValidatePattern('^[a-z0-9][a-z0-9-]{0,63}$')][string]$Candidate)
+
 $ErrorActionPreference = "Stop"
 
-$CloudOSRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..\cloudos")).Path
+$CloudOSRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $RepoRoot = (Resolve-Path (Join-Path $CloudOSRoot "..")).Path
-$GuestoolRoot = Join-Path $RepoRoot "guestool"
-$AdminRoot = Join-Path $RepoRoot "admin-client"
+$CoreRoot = Join-Path $CloudOSRoot "core"
+$ClientRoot = Join-Path $RepoRoot "cloudos-client"
 $OutputRoot = Join-Path $CloudOSRoot "output"
+$FleetVersion = (& git -C $RepoRoot describe --always --dirty --tags 2>$null) -join ''
+if (-not $FleetVersion) { $FleetVersion = 'dev' }
+if ($Candidate) {
+  $OutputRoot = Join-Path $OutputRoot $Candidate
+  if (Test-Path -LiteralPath $OutputRoot) { throw 'Candidate directory already exists; choose a fresh name.' }
+}
 $StageRoot = Join-Path $OutputRoot "cloudos-staging-amd64"
 $ArchivePath = Join-Path $OutputRoot "cloudos-staging-amd64.tar.gz"
 
@@ -15,8 +23,13 @@ function Copy-Required([string]$Source, [string]$Destination) {
   Copy-Item -LiteralPath $Source -Destination $Destination -Force
 }
 
-if (-not (Test-Path (Join-Path $AdminRoot "out\main\index.js"))) {
-  throw "admin-client build output is missing. Run npm run build in admin-client first."
+foreach ($entry in 'package.json','out\main\index.js','out\preload\index.js','out\renderer\index.html') {
+  if (-not (Test-Path -LiteralPath (Join-Path $ClientRoot $entry) -PathType Leaf)) {
+    throw "Missing cloudos-client\$entry. Run npm run build in cloudos-client first."
+  }
+}
+if ((Get-Content -Raw -LiteralPath (Join-Path $CoreRoot 'go.mod')) -cnotmatch '(?m)^module clouddesktop/cloudos/core\s*$') {
+  throw 'Expected the clouddesktop/cloudos/core module.'
 }
 
 New-Item -ItemType Directory -Force -Path $OutputRoot | Out-Null
@@ -31,25 +44,33 @@ New-Item -ItemType Directory -Force -Path $StageRoot | Out-Null
 $libexec = Join-Path $StageRoot "rootfs\usr\local\libexec"
 $etcSystemd = Join-Path $StageRoot "rootfs\etc\systemd\system"
 $etcTci = Join-Path $StageRoot "rootfs\etc\tci"
-$adminOut = Join-Path $StageRoot "rootfs\opt\tci\cloudos\admin-client\out"
+$clientOut = Join-Path $StageRoot "rootfs\opt\tci\cloudos\admin-client\out"
 $manifest = Join-Path $StageRoot "manifest"
-New-Item -ItemType Directory -Force -Path $libexec, $etcSystemd, $etcTci, $adminOut, $manifest | Out-Null
+New-Item -ItemType Directory -Force -Path $libexec, $etcSystemd, $etcTci, $clientOut, $manifest | Out-Null
 
-Push-Location $GuestoolRoot
+$factoryHash = & python -B (Join-Path $PSScriptRoot 'gui-native-media\package.py') stage-factory-efi --root (Join-Path $StageRoot 'rootfs')
+if ($LASTEXITCODE -ne 0 -or $factoryHash -isnot [string] -or $factoryHash -cnotmatch '^[0-9a-f]{64}$') { throw 'Factory EFI build or validation failed' }
+$defaultBootHash = & python -B (Join-Path $PSScriptRoot 'gui-native-media\package.py') stage-defaultboot-efi --root (Join-Path $StageRoot 'rootfs')
+if ($LASTEXITCODE -ne 0 -or $defaultBootHash -isnot [string] -or $defaultBootHash -cnotmatch '^[0-9a-f]{64}$') { throw 'Default-boot selector build or validation failed' }
+$factoryLink = "-X clouddesktop/cloudos/core/internal/factorynative.factoryEFIHash=$factoryHash"
+$factoryLink += " -X clouddesktop/cloudos/core/internal/cloudfleet.Version=$FleetVersion"
+if ($env:CLOUDOS_INSTANCE_MANAGER -or $env:CLOUDOS_INSTANCE_BCD -or $env:CLOUDOS_INSTANCE_MANAGER_SHA256) {
+  if (!$env:CLOUDOS_INSTANCE_MANAGER -or !$env:CLOUDOS_INSTANCE_BCD -or !$env:CLOUDOS_INSTANCE_MANAGER_SHA256) { throw 'Incomplete Windows instance boot inputs' }
+  $signature = Get-AuthenticodeSignature -LiteralPath $env:CLOUDOS_INSTANCE_MANAGER
+  if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') { throw 'Expected a valid Microsoft signature on bootmgfw.efi' }
+  $managerHash = & python -B (Join-Path $PSScriptRoot 'gui-native-media\package.py') stage-instance-boot --root (Join-Path $StageRoot 'rootfs') --manager $env:CLOUDOS_INSTANCE_MANAGER --cold $env:CLOUDOS_INSTANCE_BCD --sha256 $env:CLOUDOS_INSTANCE_MANAGER_SHA256
+  if ($LASTEXITCODE -ne 0 -or $managerHash -isnot [string] -or $managerHash -cnotmatch '^[0-9a-f]{64}$') { throw 'Windows instance boot staging failed' }
+  $factoryLink += " -X clouddesktop/cloudos/core/internal/factorynative.instanceManagerHash=$managerHash"
+}
+$savedWork, $savedOS, $savedArch, $savedCGO = $env:GOWORK, $env:GOOS, $env:GOARCH, $env:CGO_ENABLED
+Push-Location -LiteralPath $CoreRoot
 try {
+  $env:GOWORK = 'off'
   $env:GOOS = "linux"
   $env:GOARCH = "amd64"
   $env:CGO_ENABLED = "0"
-  & go build -o (Join-Path $libexec "cloudos-agent") ./cmd/guestool-linux
-  if ($LASTEXITCODE -ne 0) { throw "cloudos-agent Linux build failed" }
-  & go build -trimpath -o (Join-Path $libexec "cloudos-runtime") ./cmd/cloudos-runtime
-  if ($LASTEXITCODE -ne 0) { throw "cloudos-runtime Linux build failed" }
-  & go build -trimpath -o (Join-Path $libexec 'cloudos-factory-native') ./cmd/cloudos-factory-native
-  if ($LASTEXITCODE -ne 0) { throw 'cloudos-factory-native Linux build failed' }
-  & go build -trimpath -o (Join-Path $libexec 'cloudos-install') ./cmd/cloudos-install
-  if ($LASTEXITCODE -ne 0) { throw 'cloudos-install Linux build failed' }
-  foreach ($tool in @('cloudos-capture', 'cloudos-expand', 'cloudos-systems')) {
-    & go build -trimpath -o (Join-Path $libexec $tool) "./cmd/$tool"
+  foreach ($tool in @('cloudos-runtime', 'cloudos-fleet', 'cloudos-factory-native', 'cloudos-install', 'cloudos-capture', 'cloudos-expand', 'cloudos-systems', 'cloudos-linux-root', 'cloudos-linux-shutdown')) {
+    & go build -trimpath -ldflags $factoryLink -o (Join-Path $libexec $tool) "./cmd/$tool"
     if ($LASTEXITCODE -ne 0) { throw "$tool Linux build failed" }
   }
   $adminTools = Join-Path $StageRoot 'rootfs\usr\local\sbin'
@@ -61,34 +82,32 @@ try {
   $env:GOOS = 'windows'
   $windowsToolDir = Join-Path $StageRoot 'rootfs\usr\local\share\cloudos\windows'
   New-Item -ItemType Directory -Force -Path $windowsToolDir | Out-Null
-  foreach ($nativeTool in 'cloudos-vhdxprep','cloudos-datamount') {
-    & go build -trimpath -o (Join-Path $windowsToolDir "$nativeTool.exe") "./cmd/$nativeTool"
-    if ($LASTEXITCODE -ne 0) { throw "$nativeTool Windows build failed" }
-  }
+  & go build -trimpath -o (Join-Path $windowsToolDir 'cloudos-vhdxprep.exe') './cmd/cloudos-vhdxprep'
+  if ($LASTEXITCODE -ne 0) { throw 'cloudos-vhdxprep Windows build failed' }
 }
 finally {
-  Remove-Item Env:GOOS,Env:GOARCH,Env:CGO_ENABLED -ErrorAction SilentlyContinue
+  $env:GOWORK, $env:GOOS, $env:GOARCH, $env:CGO_ENABLED = $savedWork, $savedOS, $savedArch, $savedCGO
   Pop-Location
 }
 
 foreach ($service in @(
-  "cloudos-agent.service",
   "cloudos-boot-menu.service",
+  "cloudos-fleet.service",
   "cloudos-gui.service",
   "cloudos-gui-session.service"
 )) {
   Copy-Required (Join-Path $CloudOSRoot "systemd\$service") (Join-Path $etcSystemd $service)
 }
-Copy-Required (Join-Path $CloudOSRoot "agent\cloudos-agent.example.json") (Join-Path $etcTci "cloudos-agent.json")
 Copy-Required (Join-Path $CloudOSRoot 'boot\native-vhdx.example.json') (Join-Path $StageRoot 'rootfs\usr\local\share\cloudos\native-vhdx.example.json')
 $nativeDocs=Join-Path $StageRoot 'rootfs\usr\local\share\doc\cloudos'
 Copy-Required (Join-Path $RepoRoot 'docs\cloudos-single-ssd-pilot.md') (Join-Path $nativeDocs 'single-ssd-pilot.md')
 Copy-Required (Join-Path $RepoRoot 'docs\cloudos-lan-guide.zh-CN.md') (Join-Path $nativeDocs 'cloudos-lan-guide.zh-CN.md')
-Copy-Required (Join-Path $GuestoolRoot 'internal\disklayout\README.md') (Join-Path $nativeDocs 'installer.md')
-Copy-Required (Join-Path $GuestoolRoot 'cmd\cloudos-vhdxprep\README.md') (Join-Path $nativeDocs 'winpe.md')
-Copy-Required (Join-Path $GuestoolRoot 'cmd\cloudos-datamount\README.md') (Join-Path $nativeDocs 'datamount.md')
-Copy-Required (Join-Path $AdminRoot "package.json") (Join-Path $StageRoot "rootfs\opt\tci\cloudos\admin-client\package.json")
-Get-ChildItem -LiteralPath (Join-Path $AdminRoot "out") -Force | Copy-Item -Destination $adminOut -Recurse -Force
+Copy-Required (Join-Path $CoreRoot 'internal\disklayout\README.md') (Join-Path $nativeDocs 'installer.md')
+Copy-Required (Join-Path $CoreRoot 'cmd\cloudos-vhdxprep\README.md') (Join-Path $nativeDocs 'winpe.md')
+& go run (Join-Path $PSScriptRoot 'stage-datamount.go') $RepoRoot (Join-Path $StageRoot 'rootfs')
+if ($LASTEXITCODE -ne 0) { throw 'Failed to stage cloudos-datamount from source or CLOUDOS_WINDOWS_HELPERS' }
+Copy-Required (Join-Path $ClientRoot "package.json") (Join-Path $StageRoot "rootfs\opt\tci\cloudos\admin-client\package.json")
+Get-ChildItem -LiteralPath (Join-Path $ClientRoot "out") -Force | Copy-Item -Destination $clientOut -Recurse -Force
 
 foreach ($directory in @("cache", "logs", "systems", "snapshots", "materialization")) {
   New-Item -ItemType Directory -Force -Path (Join-Path $StageRoot "rootfs\tci\$directory") | Out-Null
@@ -106,7 +125,7 @@ $hashes | Set-Content -Encoding ASCII (Join-Path $manifest "SHA256SUMS")
   created_at = (Get-Date).ToUniversalTime().ToString("o")
   runtime = "go"
   iso_build_required = $true
-  source = "D:\CloudDesktop"
+  source = $RepoRoot
 } | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $manifest "build.json")
 
 if (Test-Path $ArchivePath) { Remove-Item -LiteralPath $ArchivePath -Force }

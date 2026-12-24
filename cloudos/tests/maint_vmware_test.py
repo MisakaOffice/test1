@@ -15,11 +15,25 @@ class MaintenanceVmwareTest(unittest.TestCase):
         self.assertIn('scsi0:0.fileName = "target.vmdk"', config)
         self.assertIn('sata0:0.fileName = "D:/qa/rc09.iso"', config)
 
+    def test_guest_os_matches_chain_loaded_windows(self):
+        self.assertIn('guestOS = "windows9-64"', smoke.live_config(None, 'maint-test', True))
+        self.assertIn('guestOS = "debian12-64"', smoke.live_config(None, 'maint-test', True, guest_os='debian12-64'))
+        with self.assertRaises(ValueError):
+            smoke.live_config(None, 'maint-test', True, guest_os='other')
+
     def test_installed_config_does_not_leave_boot_media_connected(self):
         config = smoke.live_config(None, 'maint-test', True)
         self.assertIn('bios.bootOrder = "hdd"', config)
         self.assertNotIn('sata0', config)
         self.assertIn('scsi0:0.fileName = "target.vmdk"', config)
+
+    def test_optional_vnc_console_is_loopback_only(self):
+        self.assertNotIn('RemoteDisplay', smoke.live_config(None, 'maint-test', True))
+        config = smoke.live_config(None, 'maint-test', True, vnc_port=5931)
+        self.assertIn('RemoteDisplay.vnc.ip = "127.0.0.1"', config)
+        self.assertIn('RemoteDisplay.vnc.port = "5931"', config)
+        with self.assertRaises(ValueError):
+            smoke.live_config(None, 'maint-test', True, vnc_port=80)
 
     def test_running_inventory_must_be_well_formed(self):
         self.assertEqual(smoke.inventory('Total running VMs: 1\nD:\\VMs\\existing.vmx\n'),

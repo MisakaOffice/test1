@@ -405,6 +405,14 @@ static ntfs_status upcase_page(ntfs_volume *volume, uint64_t offset)
 
 ntfs_status ntfs_mount(ntfs_volume *volume, ntfs_read_at read, void *context, uint64_t size, uint32_t sector)
 {
+    return ntfs_mount_verified_cache(volume, read, context, size, sector, 0);
+}
+
+ntfs_status ntfs_mount_verified_cache(ntfs_volume *volume, ntfs_read_at read, void *context, uint64_t size, uint32_t sector, uint16_t expected_flags)
+{
+    if (expected_flags != 0 && expected_flags != 0x0080) {
+        return NTFS_UNSUPPORTED;
+    }
     volume->read = read;
     volume->context = context;
     volume->disk_size = size;
@@ -467,7 +475,7 @@ ntfs_status ntfs_mount(ntfs_volume *volume, ntfs_read_at read, void *context, ui
         return status;
     }
     if (!resident(&attrs.info, 12) || attrs.info.value[8] != 3 || attrs.info.value[9] != 1 ||
-        little(attrs.info.value + 10, 2) != 0) {
+        little(attrs.info.value + 10, 2) != expected_flags) {
         return NTFS_UNSUPPORTED;
     }
     status = read_record(volume, NTFS_UPCASE_RECORD, false, false);

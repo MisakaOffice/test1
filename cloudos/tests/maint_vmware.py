@@ -19,10 +19,12 @@ MIN_FREE = 12 * GIB
 MAX_DISK = 5 * GIB
 
 
-def live_config(iso, name, disk, transport='scsi'):
+def live_config(iso, name, disk, transport='scsi', vnc_port=None, guest_os='windows9-64'):
+    if guest_os not in ('windows9-64', 'debian12-64'):
+        raise ValueError('Unsupported QA guestOS')
     values = {
         '.encoding': 'UTF-8', 'config.version': '8', 'virtualHW.version': '20',
-        'displayName': name, 'guestOS': 'debian12-64', 'firmware': 'efi',
+        'displayName': name, 'guestOS': guest_os, 'firmware': 'efi',
         'efi.secureBoot.enabled': 'FALSE', 'bios.bootOrder': 'cdrom,hdd' if iso else 'hdd',
         'memsize': '4096', 'numvcpus': '2', 'mainMem.useNamedFile': 'FALSE',
         'mks.enable3d': 'FALSE', 'svga.autodetect': 'TRUE', 'floppy0.present': 'FALSE',
@@ -32,7 +34,13 @@ def live_config(iso, name, disk, transport='scsi'):
         'isolation.tools.paste.disable': 'TRUE', 'isolation.tools.dnd.disable': 'TRUE',
         'serial0.present': 'TRUE', 'serial0.fileType': 'file',
         'serial0.fileName': 'serial.log', 'serial0.startConnected': 'TRUE',
+        'ulm.disableMitigations': 'TRUE', 'msg.autoAnswer': 'TRUE',
     }
+    if vnc_port is not None:
+        if not 5900 <= vnc_port <= 5999:
+            raise ValueError('QA VNC port must be within 5900-5999')
+        values.update({'RemoteDisplay.vnc.enabled': 'TRUE', 'RemoteDisplay.vnc.port': str(vnc_port),
+                       'RemoteDisplay.vnc.ip': '127.0.0.1'})
     if iso is not None:
         source = iso.as_posix()
         if any(character in source for character in '\r\n"|'):
@@ -88,7 +96,7 @@ def command(*args, timeout=15):
                           creationflags=subprocess.CREATE_NO_WINDOW)
 
 
-def run(iso, expected, seconds, disk, hold=False, transport='scsi'):
+def run(iso, expected, seconds, disk, hold=False, transport='scsi', vnc_port=None):
     iso = iso.resolve(strict=True)
     scratch = SCRATCH.resolve(strict=True)
     if (scratch != SCRATCH or iso.drive.upper() != 'D:' or not iso.is_file()
@@ -153,7 +161,7 @@ def run(iso, expected, seconds, disk, hold=False, transport='scsi'):
             if created.returncode or not target.is_file() or not 0 < target.stat().st_size < 64 << 20:
                 raise RuntimeError('128 GiB growable disk creation failed; see vdiskmanager.txt')
         with vmx.open('x', encoding='utf-8') as stream:
-            stream.write(live_config(iso, work.name, disk, transport))
+            stream.write(live_config(iso, work.name, disk, transport, vnc_port))
         started = True
         vmrun('start', vmx, 'gui', timeout=35)
         deadline = time.monotonic() + seconds
@@ -243,12 +251,13 @@ def main():
     parser.add_argument('--disk', action='store_true', help='Attach a fresh single growable 128 GiB VMDK')
     parser.add_argument('--transport', choices=['scsi', 'sata'], default='scsi', help='Test disk controller')
     parser.add_argument('--hold', action='store_true', help='Allow a write.request/write.ready handshake; requires --disk')
+    parser.add_argument('--vnc-port', type=int, help='Expose the guest console on 127.0.0.1 only (5900-5999) for scripted clicks')
     args = parser.parse_args()
     if os.name != 'nt' or not re.fullmatch(r'[0-9a-fA-F]{64}', args.sha256) or not 30 <= args.seconds <= 600:
         parser.error('Requires Windows, a 64-character SHA-256, and a deadline of 30–600 seconds')
     if args.hold and not args.disk:
         parser.error('--hold requires --disk')
-    run(args.iso, args.sha256, args.seconds, args.disk, args.hold, args.transport)
+    run(args.iso, args.sha256, args.seconds, args.disk, args.hold, args.transport, args.vnc_port)
 
 
 if __name__ == '__main__':

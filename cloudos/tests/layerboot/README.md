@@ -1,6 +1,6 @@
 # Layerboot 隔离验收
 
-在 `guestool` 模块目录运行下列命令。验收本身用 Go，不需要 `sh`、挂载文件系统、管理员权限或 Windows 镜像。只使用可信的工具和构建产物；不要传入现有 VM、系统盘、用户盘或物理盘路径。
+在 `cloudos/core` 模块目录设置 `GOWORK=off` 后运行下列命令。验收本身用 Go，不需要 `sh`、挂载文件系统、管理员权限或 Windows 镜像。只使用可信的工具和构建产物；不要传入现有 VM、系统盘、用户盘或物理盘路径。
 
 ## Go CLI 与真实 qcow2
 
@@ -12,7 +12,7 @@ go test ./integration/layerboot -run TestLayerRuntime -count=1 -v
 
 ## UEFI / OVMF
 
-从 `cloudos/firmware/uefi` 构建项目固件（编译器可用时运行 `make`），产物为 `cloudos/firmware/uefi/build/CloudOSLayer.efi`。再回到 `guestool`，将可信的 `qemu-system-x86_64`、`qemu-img`、`qemu-io`、`clang`、`ld.lld` 加进 `PATH`，按环境设置变量：
+从 `cloudos/firmware/uefi` 构建项目固件（编译器可用时运行 `make`），产物为 `cloudos/firmware/uefi/build/CloudOSLayer.efi`。再回到 `cloudos/core`，将可信的 `qemu-system-x86_64`、`qemu-img`、`qemu-io`、`clang`、`ld.lld` 加进 `PATH`，按环境设置变量：
 
 | 变量 | 值 |
 | --- | --- |
@@ -42,6 +42,6 @@ go test ./integration/layerboot -run TestLayerBootUEFI -count=1 -v
 
 ## 真实 NTFS 大文件验收
 
-使用同样的 QEMU、Clang 和 OVMF 路径，设置 `CLOUDOS_LAYERBOOT_NTFS=1`，在 `guestool` 运行 `go test ./integration/layerboot -run '^TestLayerBootNTFS$' -count=1 -v`。显式启用时，缺乏工具/测试文件算失败而非跳过。数据分区由 `mkntfs` 和 `libntfs-3g` 创建，不向固件提供 NTFS Simple File System。6 GiB 测试卷的元数据、extent 清单和少量已分配块保存在 `ntfs/template.bin.gz`；可在 Linux 用 `ntfs/make-template.sh` 重建。模板不含 Windows 或厂商程序。
+使用同样的 QEMU、Clang 和 OVMF 路径，设置 `CLOUDOS_LAYERBOOT_NTFS=1`，在 `cloudos/core` 运行 `go test ./integration/layerboot -run '^TestLayerBootNTFS$' -count=1 -v`。显式启用时，缺乏工具/测试文件算失败而非跳过。数据分区由 `mkntfs` 和 `libntfs-3g` 创建，不向固件提供 NTFS Simple File System。6 GiB 测试卷的元数据、extent 清单和少量已分配块保存在 `ntfs/template.bin.gz`；可在 Linux 用 `ntfs/make-template.sh` 重建。模板不含 Windows 或厂商程序。
 
 探针在三层 qcow2 链上检查随机数据，并要求同一次启动的 ACPI SSDT、启动 ESP/数据卷选择表 `CLHB`、只读语义都正确。L2 的标记实际位于 qcow2 文件偏移 **4,311,745,024**；截断到 32 位或只把文件标为大文件都不能过关。不存在的卷、以启动 ESP 作数据卷、带 NTFS 稀疏属性的文件必须被拒绝，外层可丢弃镜像必须保持哈希不变。Windows 宿主使用普通临时稀疏文件和二进制随机写构造介质，且在启动前从最终 qcow2 读回整个 ESP；不使用 `qemu-io -s` 复制二进制固件（某些 Windows 构建将该输入当文本）。

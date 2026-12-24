@@ -16,7 +16,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from landist_private_lan import (FIXTURE, ISO_TOOL, RECEIVER, REPO, ROOT, SENDER, VMRUN,
+from landist_private_lan import (CORE, FIXTURE, ISO_TOOL, RECEIVER, REPO, ROOT, SENDER, VMRUN,
                                  initrd_overlay, need, verify_backing, vmx_text)
 from landist_vmware import SCRATCH, run_command, running_vms
 
@@ -120,7 +120,7 @@ class GuestReadBudget:
 
 
 def readonly_block_sender_available():
-    source = REPO / "guestool/integration/landist/sealed-sender/main.go"
+    source = CORE / "integration/landist/sealed-sender/main.go"
     return '"readonly-block-v0"' in source.read_text(encoding="utf-8")
 
 
@@ -338,9 +338,9 @@ def build_boot(folder, nonce, pin, preview=False):
         need(hashlib.sha256(data).hexdigest() == digest, f"pinned boot asset differs: {source}")
         (media / name).write_bytes(data)
     program = folder / "sealed-sender"
-    env = {**os.environ, "GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0", "GOPROXY": "off", "GOSUMDB": "off"}
+    env = {**os.environ, "GOWORK": "off", "GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0", "GOPROXY": "off", "GOSUMDB": "off"}
     subprocess.run(["go", "build", "-trimpath", "-o", program, "./integration/landist/sealed-sender"],
-                   cwd=REPO / "guestool", env=env, timeout=120, check=True)
+                   cwd=CORE, env=env, timeout=120, check=True)
     binary = program.read_bytes()
     need(binary.startswith(b"\x7fELF") and len(binary) < 32 << 20 and b"readonly-block-v0" in binary,
          "sealed-sender lacks its validated read-only block input option")

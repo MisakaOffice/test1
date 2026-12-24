@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import time
 
-from landist_private_lan import FIXTURE, ISO_TOOL, REPO, fixture_bytes, need, newc
+from landist_private_lan import CORE, FIXTURE, ISO_TOOL, REPO, fixture_bytes, need, newc
 from landist_vmware import SCRATCH, VMRUN, run_command, running_vms
 
 
@@ -67,8 +67,8 @@ export CLOUDOS_TEST_KERNEL_NBD=1
     hashes = {}
     for name, package in suites:
         binary = work / name
-        subprocess.run(["go", "test", "-c", "-trimpath", "-o", binary, package], cwd=REPO / "guestool", check=True,
-                       env={**os.environ, "GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0", "GOPROXY": "off"}, timeout=90)
+        subprocess.run(["go", "test", "-c", "-trimpath", "-o", binary, package], cwd=CORE, check=True,
+                       env={**os.environ, "GOWORK": "off", "GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0", "GOPROXY": "off"}, timeout=90)
         data = binary.read_bytes()
         hashes[name] = hashlib.sha256(data).hexdigest()
         entries.append((name, 0o100755, data))

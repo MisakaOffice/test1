@@ -2,7 +2,17 @@
 
 此工具处理普通文件，不分区、不格式化、不挂载、不操作 VM 或 NVRAM。它复用已验证的 Debian amd64 完整 GUI 根及配套内核和 initrd，保留 Linux 数字 UID/GID、权限、符号链接和普通文件硬链接。产物不是 ISO、WinPE、整盘镜像或 Live overlay。
 
+## 单次预备启动（实验，默认关闭）
+
+新底包提供 `cloudos-ready@.service`，配套新版 runtime 使用。仅限安装版、已部署独立引导、无个人盘的 Windows 还原实例。管理员可在隔离终端执行 `systemctl start cloudos-ready@<32位小写十六进制实例ID>.service`，通过该服务的 journal 看到 `restore-ready` 才表示本轮就绪。不要同时启动多个实例的预备服务；不要用工厂桌面 ID 代替实例 ID。旧底包仅叠加 runtime 不会自动安装该模板。没有新增桌面 sudo 权限或联网端口。
+
+预备会先按现有回执结算上次启动，然后在私有只读挂载及独占锁内对全部登记文件校验 SHA-256。校验期间其它需要同一把锁的操作可能提示忙；当前系统选单不显示就绪状态。就绪窗口最多 120 秒，整个预备任务最多 8 分钟；超时不签发启动。用户仍需从原选单点击对应实例的「启动系统」。选择其它实例或不还原模式时，已就绪的任务释放锁，按普通路径重新校验。一次性 BootNext 写入在干净卸载和设备复核之后，常规 BootOrder 不变。
+
+本功能不修改固件 Timeout，不清理分页文件，不跳过空间检查。已就绪后的点击成绩不等于冷启动或任意时刻点击成绩。测试记录见 `docs/qa/cloudos-ready-logo-2026-12-17.zh-CN.md`。
+
 ## 产物接口
+
+`package` 从 `--helper` 所在目录读取标准构建的 `cloudos-factory.efi` 和 `cloudos-factory.efi.sha256`。两者均不存在时保留旧包行为；若存在则必须成对，校验未签名工厂 PE、摘要及 helper 中的摘要标记后，以 `root:root 0644` 放入 P3 的 `/usr/local/libexec/`，记录在 `inputs`。该检查仅用于发现误搭配，不能认证外部 helper；只用可信冻结构建。不会把未签名应用写入 `esp/`，不放宽原有签名引导文件检查。
 
 | 产物 | 用途 |
 | --- | --- |
@@ -16,6 +26,8 @@
 `--p3-uuid` 是 **ext4 文件系统 UUID**，不是 GPT PARTUUID 或磁盘 GUID。离线 writer 必须创建相同 UUID；GRUB 的 `search --fs-uuid`、内核的 `root=UUID=…` 与 `/etc/fstab` 共用此值。本次交付为 `c0d00512-6d4d-4fd1-8b00-182020261804`。根挂载为真实 ext4，`/var/lib/cloudos-factory-native` 与 `/` 在同一设备并持久保存。ESP 有 Debian 签名 UEFI 文件；目标固件的签名信任/吊销策略仍须在现场验证。启动时不要同时挂入其它带 `/.disk/info` 的启动 ISO；不得用设备顺序覆盖 EFI BootOrder/BootNext。
 
 ## 从冻结文件重跑
+
+从 `cloudos-client/` 的本轮构建冻结客户端；终端仍安装到 `/opt/tci/cloudos/admin-client`。Go 工具来自 `cloudos/core/`，不需要 Guestool。底包不继承旧代理、配置或启用链接，保留 `cloudos-agent.service` 到 `/dev/null` 的 mask。P3-only 更新不改服务；升级旧机时先确认旧服务归属并备份，按升级策略停用，不改受管 Windows/Linux 的代理。
 
 需要 Python 3.11+，及能读 ISO9660 的 `bsdtar`（Windows 的 `tar.exe` 可用）。仅构建 `base` 需要 `PySquashfsImage==0.9.0` 和 `zstandard`；装在私有 `--target` 目录，再设置 `PYTHONPATH`。使用已记录 SHA-256 的配套 ISO 和完整 GUI SquashFS；没有完整 Xorg/Electron 或内核 ABI 不同的来源会被拒绝。`--client` 只读取冻结目录的 `package.json` 和 `out/`，不会在仓库编译，也不复制源码或 `node_modules`。该目录须包含产品方已编译的简版 Electron 客户端及 factory 协议。对于带有未支持的文件扩展属性的其它底座，构建失败而不是默默丢失它们。
 
@@ -61,7 +73,9 @@ python -B $tool verify "$out\lan-first-install"
 
 该模式只输出 `p3-update.tar.gz`、`manifest.json` 和 `SHA256SUMS`，没有 ESP、`fstab`、内核、initrd 或系统服务；不接受 QA 探针。归档含应用和工具，以及授权所需的整份 `etc/sudoers` 和对应登记配置。更新已登记目标时，先核对现有 `factory-native.json` 与 manifest 中的登记文件哈希一致。若使用首装变体，预置的 Windows 启动资产只落到 P3 的 `/etc/tci/lan-first-install-boot`，不会写入 ESP。保持数字属主和权限，并用 `--no-overwrite-dir` 保留现有目录权限；不要同时应用底包或 ESP，不要格式化、改 UUID 或替换引导文件。
 
-将支持恢复的 GUI 与 runtime 一起打包，P3 策略仅授权固定命令 `cloudos-runtime maintenance pool-recover`。已安装系统从「管理系统」确认未决事务；恢复不要求插入移动盘或通过新增映像的空间预检。主菜单和只读刷新不会执行恢复。
+将支持恢复的 GUI 与 runtime 一起打包，P3 策略仅授权固定命令 `cloudos-runtime maintenance pool-recover`。已安装系统从首页确认未决事务，Linux 更新中断时从实例的「检查启动」进入恢复；恢复不要求插入移动盘或通过新增映像的空间预检。主菜单和只读刷新不会执行恢复。
+
+双池 Linux 运行时需要配套的 `cloudos-linux-root` 和 `cloudos-linux-shutdown`。使用 `--linux-helpers <目录>` 指定两个 Linux amd64 Go 二进制所在目录。新版多系统 runtime 与 `--systems-helper` 一起打包时默认从该文件的同级目录读取，两者须同时存在。旧更新包没有这两个文件时，不能据此认定 WINCACHE 导入与同传可用。
 
 ### 新装系统的底包及 ESP
 

@@ -18,14 +18,54 @@ function Assert-PathExists($relativePath) {
   if (-not (Test-Path (Join-Path $root $relativePath))) { throw "Expected $relativePath to exist" }
 }
 
-$runtime = Read-Text "guestool\cmd\cloudos-runtime\main.go"
-$waitX = Read-Text "guestool\cmd\cloudos-runtime\wait_x.go"
-$runtimeCore = Read-Text "guestool\internal\runtime\cloudos.go"
-$commands = Read-Text "guestool\internal\runtime\commands.go"
-$agent = Read-Text "guestool\internal\agent\service.go"
-$linuxMain = Read-Text "guestool\cmd\guestool-linux\main.go"
 $builder = Read-Text "cloudos\builder\build-live-iso.sh"
-$agentService = Read-Text "cloudos\systemd\cloudos-agent.service"
+$staging = Read-Text "cloudos\builder\build-cloudos-staging.ps1"
+function Assert-OfflinePayload([string]$content, [string]$source) {
+  if ($content -match 'guestool|cloudos-agent|terminal[_-]?token|agent_mode|server_url') {
+    throw "Managed agent, service or credential in CloudOS release: $source"
+  }
+}
+
+foreach ($entry in 'usr/local/bin/guestool-linux', 'usr/local/share/cloudos/windows/guestool-windows.exe',
+    'usr/local/bin/guestool-sim', 'usr/local/libexec/cloudos-agent', 'etc/tci/cloudos-agent.json',
+    'systemctl enable cloudos-agent.service', 'etc/systemd/system/multi-user.target.wants/guestool-linux.service',
+    '{"terminal_token":"fixture"}') {
+  try { Assert-OfflinePayload $entry 'negative fixture' }
+  catch { continue }
+  throw "Forbidden release entry was accepted: $entry"
+}
+
+$releaseFiles = Get-ChildItem -File -Recurse -Path (Join-Path $root 'cloudos\builder\config'), (Join-Path $root 'cloudos\systemd'), (Join-Path $root 'cloudos\boot\native-vhdx.example.json')
+foreach ($file in $releaseFiles) {
+  Assert-OfflinePayload $file.Name $file.FullName
+  Assert-OfflinePayload (Get-Content -LiteralPath $file.FullName -Raw) $file.FullName
+}
+foreach ($script in $builder, $staging) {
+  Assert-OfflinePayload $script 'Live/staging builder'
+  Assert-Contains $script 'CLOUDOS_WINDOWS_HELPERS' 'Support an independent prebuilt Windows helper bundle'
+  Assert-NotContains $script 'cloudos-guest-repair' 'Repair is distributed separately from the Live payload'
+  Assert-NotContains $script 'guestool-windows' 'Do not build the management agent into Live media'
+  Assert-Contains ($script.Replace('\','/')) 'opt/tci/cloudos/admin-client' 'Keep the installed GUI path'
+}
+Assert-Contains $builder 'CLIENT_DIR="$CLOUDOS_ROOT/../cloudos-client"' 'Live must use cloudos-client'
+Assert-Contains $staging '$ClientRoot = Join-Path $RepoRoot "cloudos-client"' 'Staging must use cloudos-client'
+Assert-Contains $builder 'GOWORK=off' 'Build Live outside any parent Go workspace'
+Assert-Contains $staging "`$env:GOWORK = 'off'" 'Build staging outside any parent Go workspace'
+Assert-Contains $builder 'CORE_DIR="$CLOUDOS_ROOT/core"' 'Live must build from cloudos/core'
+Assert-Contains $staging '$CoreRoot = Join-Path $CloudOSRoot "core"' 'Staging must build from cloudos/core'
+Assert-Contains $builder 'install -d -m 0755 "$INCLUDES_DIR/etc/tci"' 'Provision the empty configuration directory without an agent'
+
+$module = Read-Text 'cloudos\core\go.mod'
+if ($module -notmatch '(?m)^module clouddesktop/cloudos/core\s*$' -or $module -match 'guestool') {
+  throw 'CloudOS must be an independent Go module'
+}
+foreach ($file in Get-ChildItem (Join-Path $root 'cloudos\core\internal\disklayout') -Filter '*.go' -File | Where-Object Name -NotLike '*_test.go') {
+  Assert-NotContains (Get-Content -LiteralPath $file.FullName -Raw) 'usr/local/libexec/cloudos-agent' 'Installer must accept agent-free media'
+}
+$runtime = Read-Text "cloudos\core\cmd\cloudos-runtime\main.go"
+$waitX = Read-Text "cloudos\core\cmd\cloudos-runtime\wait_x.go"
+$runtimeCore = Read-Text "cloudos\core\internal\runtime\cloudos.go"
+$commands = Read-Text "cloudos\core\internal\runtime\commands.go"
 $bootService = Read-Text "cloudos\systemd\cloudos-boot-menu.service"
 $guiService = Read-Text "cloudos\systemd\cloudos-gui.service"
 $guiPackages = (Read-Text "cloudos\builder\config\package-lists\tci-cloudos.list.chroot") -split '\r?\n'
@@ -33,20 +73,46 @@ $imageHook = Read-Text "cloudos\builder\config\hooks\live\0100-install-tci-files
 $sessionUnit = Read-Text "cloudos\systemd\cloudos-gui-session.service"
 
 $paths = @(
-  "guestool\cmd\cloudos-runtime\main.go",
-  "guestool\internal\runtime\cloudos.go",
-  "guestool\internal\runtime\commands.go",
-  "guestool\internal\runtime\native_boot.go",
-  "guestool\internal\agent\service.go",
-  "guestool\cmd\guestool-linux\main.go",
-  "guestool\cmd\guestool-windows\main.go",
-  "guestool\cmd\cloudos-install\main.go",
-  "cloudos\systemd\cloudos-agent.service",
+  "cloudos\core\internal\runtime\native_boot.go",
+  "cloudos\core\cmd\cloudos-install\main.go",
+  "guestool\cmd\cloudos-guest-repair\main_windows_amd64.go",
+  "guestool\cmd\cloudos-guest-repair\install.ps1",
+  "cloudos\core\internal\disklayout\README.md",
+  "cloudos\core\cmd\cloudos-vhdxprep\README.md",
+  "guestool\cmd\cloudos-datamount\README.md",
   "cloudos\systemd\cloudos-boot-menu.service",
   "cloudos\systemd\cloudos-gui.service"
 )
 foreach ($path in $paths) {
   Assert-PathExists $path
+}
+
+foreach ($component in 'cmd/cloudos-guest-repair','cmd/cloudos-datamount','internal/guestrepair','internal/datamount') {
+  Assert-PathExists "guestool/$component"
+  if (Get-ChildItem -LiteralPath (Join-Path $root "cloudos/core/$component") -Filter '*.go' -ErrorAction SilentlyContinue) {
+    throw "Windows helper still owned by core: $component"
+  }
+}
+$repairInstaller = Read-Text 'guestool\cmd\cloudos-guest-repair\install.ps1'
+Assert-Contains $repairInstaller '$directorySddl = ''O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)''' 'Repair installation must create a directory compatible with the protected DataMount configuration'
+Assert-Contains $repairInstaller '$fileSddl = ''O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)''' 'Use the same protected principals for the helper executable'
+foreach ($script in $builder, $staging) {
+  Assert-Contains $script 'stage-datamount.go' 'Use the verified Windows personal-disk helper staging path'
+}
+$savedWork, $savedOS, $savedArch, $savedCGO = $env:GOWORK, $env:GOOS, $env:GOARCH, $env:CGO_ENABLED
+try {
+  $env:GOWORK = 'off'; $env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
+  $entryPoints = @{'cloudos-guest-repair'='guestrepair'; 'cloudos-datamount'='datamount'; 'guestool-windows'='agent'}
+  foreach ($entryPoint in $entryPoints.Keys) {
+    $deps = go -C (Join-Path $root 'guestool') list -deps "./cmd/$entryPoint"
+    $expected = 'clouddesktop/guestool/internal/' + $entryPoints[$entryPoint]
+    if ($LASTEXITCODE -or $expected -notin $deps -or ($deps -match '^clouddesktop/cloudos/')) { throw "Invalid helper dependencies: $entryPoint" }
+    foreach ($other in $entryPoints.Values) {
+      if ($other -ne $entryPoints[$entryPoint] -and "clouddesktop/guestool/internal/$other" -in $deps) { throw "$entryPoint must not link $other" }
+    }
+  }
+} finally {
+  $env:GOWORK, $env:GOOS, $env:GOARCH, $env:CGO_ENABLED = $savedWork, $savedOS, $savedArch, $savedCGO
 }
 
 foreach ($command in @("discover", "diagnostics", "download-image", "import-system", "list-import-media", "browse-import-media", "import-media-image", "list-systems", "boot-select", "materialize", "inspect-qcow2", "convert-qcow2-to-vhdx", "create-child", "verify-child", "restore-child")) {
@@ -55,18 +121,15 @@ foreach ($command in @("discover", "diagnostics", "download-image", "import-syst
 foreach ($function in @("DownloadImage", "ImportQCOW2System", "ListSystems", "BootMenu", "MaterializeQCOW2")) {
   Assert-Contains $runtimeCore "func $function" "Go runtime must implement $function"
 }
-foreach ($function in @("Run", "LoadConfig", "executeRuntimeOperation")) {
-  Assert-Contains $agent $function "Go agent must implement $function"
-}
-
 Assert-Contains $commands "exec.CommandContext" "system tools must be invoked from Go"
 Assert-NotContains $commands "sh -c" "runtime must not invoke a shell"
 Assert-NotContains $commands "bash -c" "runtime must not invoke bash"
-Assert-Contains $linuxMain "agent.RunFromConfig" "Linux agent must start the Go service"
-Assert-Contains $agentService "ExecStart=/usr/local/libexec/cloudos-agent" "agent service must start Go binary"
+Assert-Contains $runtime '"/opt/tci/cloudos/admin-client"' 'Runtime must launch the installed GUI'
+Assert-Contains $guiService 'ConditionPathExists=/opt/tci/cloudos/admin-client/package.json' 'Check the installed GUI package'
+Assert-Contains $guiService 'Environment=CLOUDOS_UI_MODE=boot-selector' 'Keep boot-selector mode'
 Assert-Contains $bootService "ExecStart=/usr/local/libexec/cloudos-runtime boot-select" "boot menu must start Go runtime"
 Assert-Contains $guiService "ExecStart=/usr/local/libexec/cloudos-runtime gui" "GUI service must start Go runtime"
-Assert-Contains $builder "go build" "ISO builder must compile Go binaries"
+Assert-Contains $builder 'go -C "$CORE_DIR" build' 'ISO builder must compile Go binaries from core'
 Assert-Contains $builder 'install -d -m 0755 "$INCLUDES_DIR/usr/bin"' "Clean builds must create the bundled Electron launcher directory"
 foreach ($package in @("busybox", "libnss3", "libasound2", "x11-xserver-utils")) {
   if ($package -notin $guiPackages) { throw "Missing kiosk runtime package in the ISO: $package" }

@@ -17,6 +17,7 @@ from landist_vmware import SCRATCH, VMRUN, run_command, running_vms
 
 
 REPO = Path(__file__).resolve().parents[2]
+CORE = REPO / "cloudos/core"
 ROOT = SCRATCH / "private-lan"
 ISO_TOOL = VMRUN.with_name("mkisofs.exe")
 FIXTURE = SCRATCH / "linux-race-10c8bca0b6634a23a7985884bc3bfe80" / "iso"
@@ -155,9 +156,9 @@ def fixture_bytes(fixture):
 def build_guests(attempt, fixture, nonce):
     assets = fixture_bytes(fixture)
     program = attempt / "privateprobe"
-    env = {**os.environ, "GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0", "GOPROXY": "off", "GOSUMDB": "off"}
+    env = {**os.environ, "GOWORK": "off", "GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0", "GOPROXY": "off", "GOSUMDB": "off"}
     subprocess.run(["go", "build", "-trimpath", "-o", program, "./integration/landist/privateprobe"],
-                   cwd=REPO / "guestool", env=env, timeout=85, check=True)
+                   cwd=CORE, env=env, timeout=85, check=True)
     binary = program.read_bytes()
     need(binary.startswith(b"\x7fELF") and len(binary) < 16 << 20, "unexpected Linux probe binary")
     segment = bytes.fromhex(nonce[:16]).hex(" ") + "-" + bytes.fromhex(nonce[16:]).hex(" ")

@@ -9,7 +9,23 @@ test -s /usr/local/share/cloudos/windows/cloudos-vhdxprep.exe
 test -s /usr/local/share/cloudos/windows/cloudos-datamount.exe
 test -x /usr/local/libexec/cloudos-install
 test -x /usr/local/libexec/cloudos-factory-native
-for maintenance_tool in cloudos-expand cloudos-systems cloudos-capture; do
+factory=/usr/local/libexec/cloudos-factory.efi
+for asset in "$factory" "$factory.sha256"; do
+  test -f "$asset" && test ! -L "$asset" || exit 1
+  test "$(stat -c '%u:%g:%a' "$asset")" = '0:0:644'
+done
+factory_hash="$(sha256sum "$factory")"
+printf '%s\n' "${factory_hash%% *}" | cmp - "$factory.sha256"
+LC_ALL=C grep -aFq "${factory_hash%% *}" /usr/local/libexec/cloudos-factory-native
+selector=/usr/local/libexec/cloudos-defaultboot.efi
+for asset in "$selector" "$selector.sha256"; do
+  test -f "$asset" && test ! -L "$asset" || exit 1
+  test "$(stat -c '%u:%g:%a' "$asset")" = '0:0:644'
+done
+selector_hash="$(sha256sum "$selector")"
+printf '%s\n' "${selector_hash%% *}" | cmp - "$selector.sha256"
+test -x /usr/local/libexec/cloudos-fleet
+for maintenance_tool in cloudos-expand cloudos-systems cloudos-capture cloudos-linux-root cloudos-linux-shutdown; do
   test -x "/usr/local/libexec/$maintenance_tool"
 done
 for admin_tool in cloudos-lan-provision; do
@@ -18,9 +34,7 @@ for admin_tool in cloudos-lan-provision; do
   test "$(stat -c '%u:%g:%a' "$tool")" = '0:0:700'
 done
 install -d -m 0755 /tci/cache /tci/logs /tci/systems /tci/snapshots /tci/materialization
-chmod 0755 \
-	/usr/local/libexec/cloudos-agent \
-	/usr/local/libexec/cloudos-runtime
+chmod 0755 /usr/local/libexec/cloudos-runtime
 chown root:root /etc/sudoers.d/tci-cloudos-runtime
 chmod 0440 /etc/sudoers.d/tci-cloudos-runtime
 visudo -cf /etc/sudoers.d/tci-cloudos-runtime

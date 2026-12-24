@@ -4,7 +4,22 @@ $live = Get-Content -Raw -LiteralPath (Join-Path $builder 'build-live-iso.sh')
 $stage = Get-Content -Raw -LiteralPath (Join-Path $builder 'build-cloudos-staging.ps1')
 $hook = Get-Content -Raw -LiteralPath (Join-Path $builder 'config/hooks/live/0100-install-tci-files.hook.chroot')
 $enable = Get-Content -Raw -LiteralPath (Join-Path $builder 'config/hooks/live/0100-enable-tci-services.hook.chroot')
+foreach ($service in 'cloudos-boot-menu','cloudos-gui','cloudos-gui-session','cloudos-fleet') {
+  if (!$live.Contains($service) -or !$stage.Contains("$service.service") -or !$enable.Contains("systemctl enable $service.service")) {
+    throw "Missing kiosk service: $service"
+  }
+}
+foreach ($asset in 'cloudos-runtime','package.json','out/main/index.js','out/preload/index.js','out/renderer/index.html') {
+  foreach ($text in $live,$stage) {
+    if (!$text.Replace('\','/').Contains($asset)) {throw "Missing runtime or GUI input: $asset"}
+  }
+}
 if (!$hook.Contains('/usr/local/libexec/cloudos-install check-source --source-root /')) {throw 'Live builds must verify the installation source with the installer itself.'}
+foreach ($text in $live,$stage,$hook) {
+  if (!$text.Contains('cloudos-fleet') -or $text.Contains('enrollment_token')) {throw 'Missing fleet agent or shared enrollment credential'}
+}
+$fleetUnit = Get-Content -Raw -LiteralPath (Join-Path $builder '../systemd/cloudos-fleet.service')
+if (!$fleetUnit.Contains('ConditionPathExists=') -or !$fleetUnit.Contains('ExecStart=/usr/local/libexec/cloudos-fleet')) {throw 'Fleet agent must be opt-in'}
 foreach ($asset in 'CloudOSLayer.efi','cloudos-driverprep','cloudos-runtime.service','boot-manifest.example.json') {
   foreach ($text in $live,$stage,$hook,$enable) {if ($text.Contains($asset)) {throw "Retired or experimental component in standard build: $asset"}}
 }
@@ -14,7 +29,7 @@ if (!$live.Contains('INCLUDES_DIR="$BUILD_DIR/config/includes.chroot"') -or !$li
 foreach ($asset in 'etc/sudoers.d/tci-cloudos-runtime','etc/live/tools/cloudos-reboot.conf') {
   if (!(Test-Path -LiteralPath (Join-Path $builder "config/includes.chroot/$asset")) -or !$live.Contains($asset)) {throw "Missing kiosk policy: $asset"}
 }
-foreach ($asset in 'cloudos-datamount','cloudos-vhdxprep','cloudos-install','cloudos-factory-native','cloudos-expand','cloudos-capture','cloudos-systems','cloudos-lan-provision') {
+foreach ($asset in 'cloudos-datamount','cloudos-vhdxprep','cloudos-install','cloudos-factory-native','cloudos-expand','cloudos-capture','cloudos-systems','cloudos-linux-root','cloudos-linux-shutdown','cloudos-lan-provision') {
   foreach ($text in $live,$stage,$hook) { if (!$text.Contains($asset)) {throw "Missing native tool: $asset"} }
 }
 foreach ($text in $live,$stage) {if (!$text.Contains('cloudos-lan-guide.zh-CN.md')) {throw 'Missing LAN operator runbook'}}

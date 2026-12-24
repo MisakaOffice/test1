@@ -7,6 +7,7 @@ import tarfile
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import package as media
 
@@ -46,12 +47,147 @@ def mock_windows_efi():
     return bytes(data)
 
 
+def mock_factory_efi():
+    image = bytearray(mock_windows_efi())
+    struct.pack_into("<H", image, 64 + 6, 1)
+    struct.pack_into("<I", image, 64 + 40, 4096)
+    struct.pack_into("<I", image, 64 + 132, 16)
+    struct.pack_into("<II", image, 64 + 168, 0, 0)
+    struct.pack_into("<IIII", image, 64 + 264 + 8, 512, 4096, 512, 512)
+    struct.pack_into("<I", image, 64 + 264 + 36, 0x60000020)
+    image.extend("CloudOSFactoryOnce\0".encode("utf-16le"))
+    image.extend("\\EFI\\CloudOS\\FactoryDirect\\permit.bin\0".encode("utf-16le"))
+    image.extend("SecureBoot\0".encode("utf-16le"))
+    return image.ljust(1024, b"\0")
+
+
+def mock_defaultboot_efi():
+    image = bytearray(mock_windows_efi())
+    struct.pack_into("<H", image, 64 + 6, 1)
+    struct.pack_into("<I", image, 64 + 40, 4096)
+    struct.pack_into("<I", image, 64 + 132, 16)
+    struct.pack_into("<II", image, 64 + 168, 0, 0)
+    struct.pack_into("<IIII", image, 64 + 264 + 8, 512, 4096, 512, 512)
+    struct.pack_into("<I", image, 64 + 264 + 36, 0x60000020)
+    image.extend("\\EFI\\CloudOS\\defaultboot.conf".encode("utf-16le"))
+    image.extend("CloudOS 默认启动".encode())
+    image.extend("3 秒内按 Home 键返回 CloudOS".encode())
+    return image.ljust(1024, b"\0")
+
+
 BOOT_MANAGER = mock_windows_efi()
 BCD_TEMPLATE = b"regf" + bytes(4092)
 BLANK_POLICY.update(bootManagerSha256=sha256(BOOT_MANAGER).hexdigest(), bcdTemplateSha256=sha256(BCD_TEMPLATE).hexdigest())
 
 
 class MediaContracts(unittest.TestCase):
+    def test_instance_boot_assets_are_pinned_and_opt_in(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manager, cold = root / "bootmgfw.efi", root / "cold.bcd"
+            manager.write_bytes(BOOT_MANAGER)
+            cold.write_bytes(BCD_TEMPLATE)
+            digest = sha256(BOOT_MANAGER).hexdigest()
+            with self.assertRaises(ValueError):
+                media.stage_instance_boot(root, manager, cold, digest)
+            with patch.object(media, "COLD_BCD_SHA256", sha256(BCD_TEMPLATE).hexdigest()):
+                with self.assertRaises(ValueError):
+                    media.stage_instance_boot(root, manager, cold, "0" * 64)
+                self.assertFalse((root / "etc/tci/instance-boot").exists())
+                self.assertEqual(media.stage_instance_boot(root, manager, cold, digest), digest)
+                for source in (manager, cold):
+                    self.assertEqual((root / "etc/tci/instance-boot" / source.name).read_bytes(), source.read_bytes())
+                with self.assertRaises(FileExistsError):
+                    media.stage_instance_boot(root, manager, cold, digest)
+
+    def test_standard_builds_stage_factory_before_linking(self):
+        builder = Path(__file__).resolve().parents[1]
+        for script in ("build-live-iso.sh", "build-cloudos-staging.ps1"):
+            with self.subTest(script=script):
+                text = (builder / script).read_text()
+                self.assertIn("stage-factory-efi", text)
+                self.assertLess(text.index("stage-factory-efi"), text.index("go build" if script.endswith("ps1") else 'go -C "$CORE_DIR" build'))
+                self.assertIn("stage-defaultboot-efi", text)
+                self.assertLess(text.index("stage-defaultboot-efi"), text.index("go build" if script.endswith("ps1") else 'go -C "$CORE_DIR" build'))
+                self.assertIn("-ldflags", text)
+                self.assertIn("-X clouddesktop/cloudos/core/internal/factorynative.factoryEFIHash=$", text)
+        hook = (builder / "config/hooks/live/0100-install-tci-files.hook.chroot").read_text()
+        self.assertIn("/usr/local/libexec/cloudos-factory.efi", hook)
+        self.assertIn("sha256sum", hook)
+
+    def test_factory_efi_requires_unsigned_factory_application_not_signed_or_lab_loader(self):
+        image = mock_factory_efi()
+        media.check_factory_efi(image)
+        with self.assertRaises(ValueError):
+            media.check_efi(image, "signed shim")
+        for offset, value in ((0, 0), (68, 0), (70, 0), (88, 0), (105, 0), (156, 3), (232, 1), (512, 0)):
+            corrupt = bytearray(image)
+            corrupt[offset] = value
+            with self.subTest(offset=offset), self.assertRaises(ValueError):
+                media.check_factory_efi(corrupt)
+        with self.assertRaises(ValueError):
+            media.check_factory_efi(image + "CloudOSDirectLab".encode("utf-16le"))
+        with self.assertRaises(ValueError):
+            media.check_factory_efi(image[:-1])
+
+    def test_p3_factory_payload_matches_linked_helper_and_receipt(self):
+        image = mock_factory_efi()
+        pin = sha256(image).hexdigest().encode()
+        with tempfile.TemporaryDirectory() as workspace:
+            parent = Path(workspace)
+            base, output = parent / "base", parent / "output"
+            (base / media.ESP).mkdir(parents=True)
+            for member in media.BASE_FILES - {"manifest.json"}:
+                (base / member).write_bytes(b"fixture")
+            media.write_receipt(base, {"type": "base", "rootFilesystemUuid": ROOT_UUID})
+            runtime, helper, profile = (parent / name for name in ("runtime", "helper", "profile"))
+            runtime.write_bytes(mock_binary())
+            helper.write_bytes(mock_binary())
+            profile.write_text(json.dumps(PROFILE))
+            efi = parent / "cloudos-factory.efi"
+            efi.write_bytes(image)
+            receipt = parent / "cloudos-factory.efi.sha256"
+            receipt.write_bytes(pin + b"\n")
+            command = ["package", "--base", str(base), "--runtime", str(runtime), "--helper", str(helper),
+                       "--profile", str(profile), "--install-scope", "p3-only", "--target-p3-uuid", ROOT_UUID,
+                       "--out", str(output)]
+            self.assertEqual(media.main(command), 1)
+            helper.write_bytes(mock_binary() + pin + b"\0")
+            receipt.write_bytes(b"0" * 64 + b"\n")
+            self.assertEqual(media.main(command), 1)
+            receipt.write_bytes(pin + b"\n")
+            self.assertEqual(media.main(command), 0)
+            self.assertFalse((output / "esp").exists())
+            with tarfile.open(output / media.UPDATE_ARCHIVE) as archive:
+                for path in (efi, receipt):
+                    member = archive.getmember(f"usr/local/libexec/{path.name}")
+                    self.assertEqual(member.mode, 0o644)
+                    self.assertEqual(archive.extractfile(member).read(), path.read_bytes())
+
+    def test_defaultboot_selector_validation_and_payload(self):
+        image = mock_defaultboot_efi()
+        media.check_defaultboot_efi(image)
+        with self.assertRaises(ValueError):
+            media.check_defaultboot_efi(mock_windows_efi())
+        pin = sha256(image).hexdigest().encode()
+        with tempfile.TemporaryDirectory() as workspace:
+            parent = Path(workspace)
+            helper = parent / "helper"
+            helper.write_bytes(mock_binary())
+            binary = parent / "cloudos-defaultboot.efi"
+            receipt = parent / "cloudos-defaultboot.efi.sha256"
+            binary.write_bytes(image)
+            receipt.write_bytes(pin + b"\n")
+            payload = media.defaultboot_payload(helper)
+            self.assertEqual(payload[media.DEFAULTBOOT_EFI], image)
+            self.assertEqual(payload[media.DEFAULTBOOT_SUM], pin + b"\n")
+            empty = parent / "empty"
+            empty.mkdir()
+            self.assertEqual(media.defaultboot_payload(empty / "helper"), {})
+            receipt.write_bytes(b"0" * 64 + b"\n")
+            with self.assertRaises(ValueError):
+                media.defaultboot_payload(helper)
+
     def test_target_bound_p3_update_has_no_boot_payload_and_rejects_wrong_uuid(self):
         target = "49252604-1820-4551-a202-000000000003"
         with tempfile.TemporaryDirectory() as workspace:
@@ -64,10 +200,12 @@ class MediaContracts(unittest.TestCase):
             runtime, helper, profile = (parent / name for name in ("runtime", "helper", "profile"))
             runtime.write_bytes(mock_binary())
             helper.write_bytes(mock_binary())
+            for binary in ("cloudos-linux-root", "cloudos-linux-shutdown"):
+                (parent / binary).write_bytes(mock_binary())
             profile.write_text(json.dumps(PROFILE), encoding="utf-8")
             command = ["package", "--base", str(base), "--runtime", str(runtime), "--helper", str(helper),
                        "--profile", str(profile), "--install-scope", "p3-only", "--target-p3-uuid", target,
-                       "--systems-helper", str(helper), "--out", str(output)]
+                       "--systems-helper", str(helper), "--linux-helpers", str(parent), "--out", str(output)]
             self.assertEqual(media.main(command), 0)
             self.assertEqual(media.main(["verify", str(output), "--expected-p3-uuid", target]), 0)
             self.assertEqual(media.main(["verify", str(output), "--expected-p3-uuid", ROOT_UUID]), 1)
@@ -79,9 +217,20 @@ class MediaContracts(unittest.TestCase):
             self.assertFalse((output / "esp").exists())
             with tarfile.open(output / media.UPDATE_ARCHIVE) as archive:
                 self.assertEqual({entry.name for entry in archive if entry.isfile()},
-                                 {"etc/sudoers", media.PROFILE, media.RUNTIME, media.HELPER, "usr/local/libexec/cloudos-systems"})
+                                 {"etc/sudoers", media.PROFILE, media.RUNTIME, media.HELPER, "usr/local/libexec/cloudos-systems",
+                                  "usr/local/libexec/cloudos-linux-root", "usr/local/libexec/cloudos-linux-shutdown"})
+                for binary in ("cloudos-linux-root", "cloudos-linux-shutdown"):
+                    self.assertEqual(archive.getmember(f"usr/local/libexec/{binary}").mode, 0o755)
                 policy = archive.extractfile("etc/sudoers").read()
                 self.assertIn(b"tci ALL=(root) NOPASSWD: /usr/local/libexec/cloudos-runtime maintenance pool-recover\n", policy)
+                self.assertIn(b"tci ALL=(root) NOPASSWD: /usr/local/libexec/cloudos-runtime maintenance pool-inspect\n", policy)
+                self.assertIn(b"tci ALL=(root) NOPASSWD: /usr/local/libexec/cloudos-runtime maintenance pool-deploy-boot\n", policy)
+                self.assertIn(b"tci ALL=(root) NOPASSWD: /usr/local/libexec/cloudos-runtime maintenance pool-datadisk-list\n", policy)
+                self.assertIn(b"tci ALL=(root) NOPASSWD: /usr/local/libexec/cloudos-runtime maintenance pool-win-start\n", policy)
+                self.assertIn(b"tci ALL=(root) NOPASSWD: /usr/local/libexec/cloudos-runtime maintenance pool-win-warm\n", policy)
+                for operation in (b"pool-win-mode", b"pool-win-resolve"):
+                    self.assertIn(b"tci ALL=(root) NOPASSWD: /usr/local/libexec/cloudos-runtime maintenance " + operation + b"\n", policy)
+                self.assertIn(b"maintenance pool-p3-update-preview\n", policy)
                 self.assertIn(b"tci ALL=(root) NOPASSWD: /usr/local/libexec/cloudos-runtime maintenance factory-rename\n", policy)
             files = {name: (b"fixture", 0o600) for name in manifest["inputs"] | {"etc/fstab": ""}}
             (output / media.UPDATE_ARCHIVE).unlink()
@@ -137,7 +286,7 @@ class MediaContracts(unittest.TestCase):
         policy = media.sudoers("win10-ltsc", image_updates=True)
         operations = [line.split("desktop-image ")[1] for line in policy.splitlines() if "desktop-image " in line]
         self.assertCountEqual(operations, [f"--system-id win10-ltsc --operation {action}" for action in
-                                          ("update", "resume", "publish", "discard", "rollback")])
+                                          ("update", "resume", "publish", "discard", "persist-publish", "persist-discard", "rollback", "reclaim", "compact-base", "compact-base-rollback")])
         self.assertNotIn("image-authorize", policy)
         self.assertNotIn("baseline-init", policy)
         self.assertNotIn("*", policy)
@@ -159,9 +308,12 @@ class MediaContracts(unittest.TestCase):
     def test_blank_lan_policy_can_use_full_registered_ui_without_changing_sudoers(self):
         policy = media.sudoers(None, blank_system_id="win10-ltsc")
         self.assertIn("maintenance pool-recover\n", policy)
+        self.assertIn("maintenance pool-inspect\n", policy)
         self.assertIn("maintenance factory-rename\n", policy)
         registered = media.sudoers("win10-ltsc", image_updates=True)
-        self.assertEqual(policy.splitlines(), [line for line in registered.splitlines() if " desktop-mode " not in line])
+        self.assertEqual(policy.splitlines(), registered.splitlines())
+        self.assertIn("desktop-mode --system-id win10-ltsc --mode keep\n", policy)
+        self.assertIn("desktop-mode --system-id win10-ltsc --mode restore --snapshot factory-baseline\n", policy)
         for forbidden in ("NOPASSWD: ALL", "image-authorize", "lan-provision", "internal-lan", "baseline-init", "*"):
             self.assertNotIn(forbidden, policy)
         with self.assertRaises(ValueError):
@@ -252,6 +404,11 @@ class MediaContracts(unittest.TestCase):
 
     def test_legacy_registrations_and_privileged_access_are_not_inherited(self):
         for path in (
+            "etc/tci/cloudos-agent.json", "usr/local/libexec/cloudos-agent",
+            "etc/systemd/system/cloudos-agent.service", "etc/systemd/system/multi-user.target.wants/cloudos-agent.service",
+            "usr/local/bin/guestool-linux", "usr/local/bin/guestool-sim", "usr/local/share/cloudos/windows/guestool-windows.exe",
+            "etc/guestool/agent.json", "usr/lib/systemd/system/guestool-linux.service",
+            "usr/lib/systemd/system/multi-user.target.wants/guestool-linux.service",
             "etc/tci/desktop-volume.json", "etc/tci/native-vhdx.json",
             "tci/systems/manifest.json", "etc/sudoers.d/live",
             "etc/systemd/system/multi-user.target.wants/ssh.service",
@@ -262,6 +419,22 @@ class MediaContracts(unittest.TestCase):
             self.assertFalse(media.keep_base_path(path), path)
         self.assertTrue(media.keep_base_path("usr/lib/cloudos-electron/electron"))
         self.assertTrue(media.keep_base_path("usr/lib/modules/6.1.0-57-amd64"))
+
+    def test_restore_preparation_is_opt_in_and_root_only(self):
+        files, links, _ = media.base_entries("test-root", {})
+        unit, mode = files[f"{media.UNITS}/cloudos-ready@.service"]
+        self.assertEqual(mode, 0o644)
+        self.assertIn(b"ExecStart=/usr/local/libexec/cloudos-runtime internal-prepare-restore %i", unit)
+        self.assertNotIn(b"ttyS0", unit)
+        self.assertFalse(any("cloudos-ready" in name for name in links))
+        self.assertNotIn("internal-prepare-restore", media.sudoers(None))
+
+    def test_old_agent_is_masked_not_installed_or_enabled(self):
+        files, links, _ = media.base_entries("test-root", {})
+        self.assertEqual(links[f"{media.UNITS}/cloudos-agent.service"], "/dev/null")
+        self.assertNotIn(f"{media.WANTS}/cloudos-agent.service", links)
+        for path in files:
+            self.assertNotRegex(path, "guestool|cloudos-agent")
 
     def test_no_qa_without_probe_and_explicit_qa_is_not_privileged(self):
         with self.assertRaises(ValueError):

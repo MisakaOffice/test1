@@ -13,7 +13,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from landist_private_lan import ISO_TOOL, REPO, ROOT, VMRUN, need, newc, vmx_text
+from landist_private_lan import CORE, ISO_TOOL, REPO, ROOT, VMRUN, need, newc, vmx_text
 from landist_private_sender import BOOT
 from landist_vmware import run_command, running_vms
 
@@ -96,9 +96,9 @@ def build_boot(attempt, nonce):
     data = {name: checked_asset(source, digest) for source, (name, digest) in BOOT.items()}
     mkntfs = checked_asset(MKNTFS, MKNTFS_SHA)
     program = attempt / "storage-probe"
-    env = {**os.environ, "GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0", "GOPROXY": "off", "GOSUMDB": "off"}
+    env = {**os.environ, "GOWORK": "off", "GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0", "GOPROXY": "off", "GOSUMDB": "off"}
     subprocess.run(["go", "build", "-trimpath", "-o", program, "./integration/landist/storageprobe"],
-                   cwd=REPO / "guestool", env=env, timeout=105, check=True)
+                   cwd=CORE, env=env, timeout=105, check=True)
     binary = program.read_bytes()
     need(binary.startswith(b"\x7fELF") and len(binary) < 16 << 20, "invalid storage probe binary")
     mask = gzip.compress(newc((("storage-probe", 0o100755, binary), ("pvn-init", 0o100755, boot_script(nonce)),

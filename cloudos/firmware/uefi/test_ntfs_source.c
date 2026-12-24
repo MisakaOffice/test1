@@ -352,6 +352,28 @@ static efi_status EFIAPI handle_protocol(efi_handle handle, const efi_guid *guid
     return EFI_SUCCESS;
 }
 
+static int volume_read(void *context, uint64_t offset, void *out, size_t length)
+{
+    return disk_read(context, 11, offset, length, out) == EFI_SUCCESS ? 0 : -1;
+}
+
+static void test_verified_flags(void)
+{
+    ntfs_volume volume;
+    efi_disk_io source_io = {.read_disk = disk_read};
+    make_volume(0, 0, NULL);
+    assert(ntfs_mount_verified_cache(&volume, volume_read, &source_io, VOLUME_SIZE, SECTOR, 0x80) == NTFS_UNSUPPORTED);
+    uint8_t *flags = file_record(3) + 56 + 24 + 10;
+    put_le(flags, 2, 0x80);
+    assert(ntfs_mount(&volume, volume_read, &source_io, VOLUME_SIZE, SECTOR) == NTFS_UNSUPPORTED);
+    assert(ntfs_mount_verified_cache(&volume, volume_read, &source_io, VOLUME_SIZE, SECTOR, 0x80) == NTFS_OK);
+    put_le(flags, 2, 0x81);
+    assert(ntfs_mount_verified_cache(&volume, volume_read, &source_io, VOLUME_SIZE, SECTOR, 0x80) == NTFS_UNSUPPORTED);
+    assert(ntfs_mount_verified_cache(&volume, volume_read, &source_io, VOLUME_SIZE, SECTOR, 0x81) == NTFS_UNSUPPORTED);
+    put_le(flags, 2, 1);
+    assert(ntfs_mount_verified_cache(&volume, volume_read, &source_io, VOLUME_SIZE, SECTOR, 1) == NTFS_UNSUPPORTED);
+}
+
 static void test_large_chain_without_sfs(void)
 {
     virtual_disk disk = {.bs = &services};
@@ -536,6 +558,7 @@ int main(int argc, char **argv)
     memcpy(source_path + 30, config.volume, sizeof(config.volume));
     memcpy(source_path + 46, "\x02\x02\x7f\xff\x04\0", 6);
     services.handle_protocol = handle_protocol;
+    test_verified_flags();
     test_large_chain_without_sfs();
     test_rejections();
     puts("NTFS source host tests passed");

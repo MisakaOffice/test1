@@ -53,6 +53,7 @@ typedef struct {
 } ntfs_volume;
 
 ntfs_status ntfs_mount(ntfs_volume *volume, ntfs_read_at read, void *context, uint64_t size, uint32_t sector);
+ntfs_status ntfs_mount_verified_cache(ntfs_volume *volume, ntfs_read_at read, void *context, uint64_t size, uint32_t sector, uint16_t expected_flags);
 ntfs_status ntfs_find_directory(ntfs_volume *volume, const char *path, uint64_t *directory);
 ntfs_status ntfs_open_file(ntfs_volume *volume, uint64_t directory, const char *name, ntfs_stream *stream);
 int ntfs_read_file(const ntfs_volume *volume, const ntfs_stream *stream, uint64_t offset, void *out, size_t length);

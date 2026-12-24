@@ -1,0 +1,32 @@
+serial --unit=0 --speed=115200
+terminal_output console serial
+set timeout=0
+set default=qa-return
+set qa_env="$cmdpath/grubenv"
+set next_entry=
+if load_env -f "$qa_env" next_entry; then
+  if [ -n "$next_entry" ]; then
+    set requested="$next_entry"
+    set next_entry=
+    if save_env -f "$qa_env" next_entry; then
+      set next_entry=unverified
+      if load_env -f "$qa_env" next_entry; then
+        if [ -z "$next_entry" -a "$requested" = "@ENTRY_ID@" ]; then
+          set default=$requested
+          echo "QA-GRUB once $requested"
+        fi
+      fi
+    fi
+  fi
+fi
+
+menuentry '@FALLBACK_TITLE@' --id qa-return {
+  echo 'QA-GRUB fallback @FALLBACK_KIND@'
+  if regexp --set=1:qa_device '^\(([^)]+)\)' "$cmdpath"; then
+    set root="$qa_device"
+    configfile "($qa_device)@FALLBACK_PATH@"
+  fi
+}
+
+if [ "$default" = "@ENTRY_ID@" ]; then
+@MENU_ENTRY@fi

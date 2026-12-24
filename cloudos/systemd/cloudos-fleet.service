@@ -1,0 +1,25 @@
+[Unit]
+Description=CloudOS installed fleet agent
+ConditionPathExists=/etc/tci/cloudos-fleet.json
+ConditionKernelCommandLine=!boot=live
+ConditionKernelCommandLine=!cloudos.pxe=1
+ConditionKernelCommandLine=!cloudos.pxe
+ConditionKernelCommandLine=!fetch
+ConditionKernelCommandLine=!cloudos.manager
+ConditionKernelCommandLine=!cloudos.join
+After=local-fs.target network.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+UMask=0077
+StateDirectory=cloudos-fleet
+StateDirectoryMode=0700
+ExecStart=/usr/local/libexec/cloudos-fleet
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=30s
+
+[Install]
+WantedBy=multi-user.target
