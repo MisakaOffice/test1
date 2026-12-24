@@ -51,3 +51,6 @@ __pycache__/
 .vscode/
 .idea/
 Thumbs.db
+
+# Local assistant workspace data
+.workbuddy-ai/
