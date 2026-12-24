@@ -1,0 +1,18 @@
+[Unit]
+Description=CloudOS Cluster Server
+After=network.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=cloudos-cluster
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/cluster-server -dir /var/lib/cloudos-cluster
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

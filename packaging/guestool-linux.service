@@ -1,0 +1,17 @@
+[Unit]
+Description=CloudOS Guestool Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=root
+RuntimeDirectory=guestool
+RuntimeDirectoryMode=0750
+UMask=0077
+Environment=CONFIG_PATH=/etc/guestool/agent.json
+ExecStart=/usr/bin/guestool-linux
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
