@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOWORK: "off"
+
+jobs:
+  go:
+    name: Go quality (gofmt, vet, test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          cache: true
+          cache-dependency-path: "**/go.sum"
+
+      - name: Check formatting (gofmt)
+        run: |
+          unformatted="$(gofmt -l shared cloudos/core cloudos/builder manager guestool desktop-ui packaging)"
+          if [ -n "$unformatted" ]; then
+            echo "::error::Unformatted Go files found. Run gofmt -w on:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Vet and test Go modules
+        run: |
+          set -euo pipefail
+          modules=(shared desktop-ui cloudos/core manager manager/desktop guestool guestool/desktop)
+          for mod in "${modules[@]}"; do
+            tags=""
+            case "$mod" in
+              desktop-ui|manager/desktop|guestool/desktop) tags="-tags mygo_nowebview" ;;
+            esac
+            echo "::group::go vet $mod"
+            (cd "$mod" && go vet $tags ./...)
+            echo "::endgroup::"
+            echo "::group::go test $mod"
+            (cd "$mod" && go test $tags ./...)
+            echo "::endgroup::"
+          done
+
+  cloudos-client:
+    name: CloudOS client (typecheck, test, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudos-client
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: cloudos-client/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build renderer
+        run: npm run build
+
+  packaging:
+    name: Packaging tests (Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run packaging unit tests
+        run: python -B -m unittest discover -s packaging -v
+
+  contracts:
+    name: CloudOS contracts (PowerShell)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+          cache: true
+          cache-dependency-path: "**/go.sum"
+
+      - name: Native packaging contract
+        run: ./cloudos/tests/native-packaging.ps1
+
+      - name: CloudOS runtime contract
+        run: ./cloudos/tests/cloudos-contract.ps1
