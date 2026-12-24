@@ -100,8 +100,18 @@ foreach ($service in @(
 }
 Copy-Required (Join-Path $CloudOSRoot 'boot\native-vhdx.example.json') (Join-Path $StageRoot 'rootfs\usr\local\share\cloudos\native-vhdx.example.json')
 $nativeDocs=Join-Path $StageRoot 'rootfs\usr\local\share\doc\cloudos'
-Copy-Required (Join-Path $RepoRoot 'docs\cloudos-single-ssd-pilot.md') (Join-Path $nativeDocs 'single-ssd-pilot.md')
-Copy-Required (Join-Path $RepoRoot 'docs\cloudos-lan-guide.zh-CN.md') (Join-Path $nativeDocs 'cloudos-lan-guide.zh-CN.md')
+$docSourceDir = if ($env:CLOUDOS_DOCS_DIR) { $env:CLOUDOS_DOCS_DIR } else { Join-Path $RepoRoot 'docs' }
+foreach ($runbook in @(
+  @{ Source = 'cloudos-single-ssd-pilot.md'; Target = 'single-ssd-pilot.md' },
+  @{ Source = 'cloudos-lan-guide.zh-CN.md'; Target = 'cloudos-lan-guide.zh-CN.md' }
+)) {
+  $runbookSource = Join-Path $docSourceDir $runbook.Source
+  if (Test-Path -LiteralPath $runbookSource) {
+    Copy-Required $runbookSource (Join-Path $nativeDocs $runbook.Target)
+  } else {
+    Write-Host "Skip optional operator runbook $($runbook.Source); set CLOUDOS_DOCS_DIR to include it"
+  }
+}
 Copy-Required (Join-Path $CoreRoot 'internal\disklayout\README.md') (Join-Path $nativeDocs 'installer.md')
 Copy-Required (Join-Path $CoreRoot 'cmd\cloudos-vhdxprep\README.md') (Join-Path $nativeDocs 'winpe.md')
 & go run (Join-Path $PSScriptRoot 'stage-datamount.go') $RepoRoot (Join-Path $StageRoot 'rootfs')

@@ -1,6 +1,6 @@
 # CloudOS guest repair service
 
-`cloudos-guest-repair.exe` is a Windows x64 Service Control Manager executable (SCM name `CloudOSGuestRepair`, LocalSystem, automatic start, no arguments, pure `syscall`). It completes the CloudOS "unclean shutdown" auto-repair handshake described in `docs/superpowers/plans/2026-12-06-cloudos-auto-repair.md`: CloudOS writes a UEFI repair intent plus `BootNext=Windows`, Windows mounts P4 (WINCACHE) and replays its NTFS journal, and this service hands control back to CloudOS.
+`cloudos-guest-repair.exe` is a Windows x64 Service Control Manager executable (SCM name `CloudOSGuestRepair`, LocalSystem, automatic start, no arguments, pure `syscall`). It completes the CloudOS "unclean shutdown" auto-repair handshake described in `superpowers/plans/2026-12-06-cloudos-auto-repair.md` (kept in the external docs directory, `E:\CloudOS-docs` on this workstation): CloudOS writes a UEFI repair intent plus `BootNext=Windows`, Windows mounts P4 (WINCACHE) and replays its NTFS journal, and this service hands control back to CloudOS.
 
 ## Behaviour on every boot
 

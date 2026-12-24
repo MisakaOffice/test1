@@ -25,7 +25,7 @@ authenticate the manifest before distribution.
 ## Cluster Desktop iPXE
 
 For automatic onboarding use matching 1.4 or later management, installer and
-agent builds. See [automatic enrollment](../docs/automatic-enrollment.md).
+agent builds. See `automatic-enrollment.md` in the external docs directory (`E:\CloudOS-docs` on this workstation).
 
 The normal build fetches the [Debian trixie iPXE package](https://packages.debian.org/trixie/all/ipxe/download)
 `ipxe_1.21.1+git20250501.dad20602+dfsg-1_all.deb` and its three corresponding

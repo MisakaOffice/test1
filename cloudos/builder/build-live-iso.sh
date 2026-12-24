@@ -82,8 +82,13 @@ GOOS=windows go -C "$CORE_DIR" build -trimpath -o "$INCLUDES_DIR/usr/local/share
 go run "$SCRIPT_DIR/stage-datamount.go" "$CLOUDOS_ROOT/.." "$INCLUDES_DIR"
 test -s "$INCLUDES_DIR/usr/local/share/cloudos/windows/cloudos-datamount.exe"
 install -D -m 0644 "$CLOUDOS_ROOT/boot/native-vhdx.example.json" "$INCLUDES_DIR/usr/local/share/cloudos/native-vhdx.example.json"
-install -D -m 0644 "$CLOUDOS_ROOT/../docs/cloudos-single-ssd-pilot.md" "$INCLUDES_DIR/usr/local/share/doc/cloudos/single-ssd-pilot.md"
-install -D -m 0644 "$CLOUDOS_ROOT/../docs/cloudos-lan-guide.zh-CN.md" "$INCLUDES_DIR/usr/local/share/doc/cloudos/cloudos-lan-guide.zh-CN.md"
+DOC_DIR="${CLOUDOS_DOCS_DIR:-$CLOUDOS_ROOT/../docs}"
+if [ -f "$DOC_DIR/cloudos-single-ssd-pilot.md" ]; then
+  install -D -m 0644 "$DOC_DIR/cloudos-single-ssd-pilot.md" "$INCLUDES_DIR/usr/local/share/doc/cloudos/single-ssd-pilot.md"
+fi
+if [ -f "$DOC_DIR/cloudos-lan-guide.zh-CN.md" ]; then
+  install -D -m 0644 "$DOC_DIR/cloudos-lan-guide.zh-CN.md" "$INCLUDES_DIR/usr/local/share/doc/cloudos/cloudos-lan-guide.zh-CN.md"
+fi
 install -D -m 0644 "$CORE_DIR/internal/disklayout/README.md" "$INCLUDES_DIR/usr/local/share/doc/cloudos/installer.md"
 install -D -m 0644 "$CORE_DIR/cmd/cloudos-vhdxprep/README.md" "$INCLUDES_DIR/usr/local/share/doc/cloudos/winpe.md"
 for service in cloudos-boot-menu cloudos-gui cloudos-gui-session cloudos-fleet; do

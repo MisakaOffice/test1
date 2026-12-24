@@ -26,7 +26,7 @@ For CloudOS, run `npm ci` and `npm run build` in `cloudos-client/`. Follow the [
 
 To package both Windows services separately, run `go -C guestool run ./cmd/build-windows-helpers -out <new-directory>` with a fresh output path. This does not install either service. The included `install.ps1` is for repair only.
 
-See [产品边界、调用链与发布检查](docs/cloudos-client-boundaries.zh-CN.md) for compatibility contracts and release checks.
+Detailed documents are kept outside the repository (on this workstation in `E:\CloudOS-docs`). See 产品边界、调用链与发布检查 (`cloudos-client-boundaries.zh-CN.md`) for compatibility contracts and release checks.
 
 ## Local Tool Notes
 

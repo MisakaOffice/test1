@@ -18,7 +18,7 @@ from landist_vmware import VMRUN, run_command, running_vms
 
 SOURCE = Path("E:/CloudOS-Logo-QA-20261204/deploy-image-two-slot-01")
 ROOT = Path("C:/CloudOS-Landist-QA")
-EVIDENCE = Path(__file__).resolve().parents[2] / "docs/qa/landist-windows-smoke.json"
+EVIDENCE = Path(os.environ.get("CLOUDOS_DOCS_DIR", "E:/CloudOS-docs")) / "qa/landist-windows-smoke.json"
 GIB = 1024**3
 FREE_FLOOR = 22 * GIB
 BOOT_ALLOWANCE = 5 * GIB

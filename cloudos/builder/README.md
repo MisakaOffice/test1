@@ -15,7 +15,8 @@ Live 和 staging 共用以下输入：
 - 介质仍用 Debian 签名引导链；构建器不写 ESP、不更改 Secure Boot 或启动顺序。仅在已明确关闭 Secure Boot 的受控终端，由运行时验证并按需部署独立应用。构建失败不能改用 QA 或旧 EFI。
 - `cloudos/core/` 和仓库根目录的 `shared/`：以 `GOWORK=off` 编译 Linux 和 Windows amd64 工具；保留核心 `internal/disklayout`、`cmd/cloudos-vhdxprep` 下的 `README.md`。核心和 Guestool 的本地 `replace` 均只指向 `clouddesktop/shared`，不指向彼此。
 - `cloudos-client/package.json` 及本轮完整 `out/`（入口为 `main/index.js`、`preload/index.js` 和 `renderer/index.html`，包含渲染资源）。终端仍使用 `/opt/tci/cloudos/admin-client` 和 `CLOUDOS_UI_MODE=boot-selector`。
-- `cloudos/boot/native-vhdx.example.json`、`cloudos/systemd/`、`docs/cloudos-single-ssd-pilot.md` 和 `docs/cloudos-lan-guide.zh-CN.md`。`/etc/tci` 由构建器创建，不依赖代理配置。
+- `cloudos/boot/native-vhdx.example.json`、`cloudos/systemd/`。`/etc/tci` 由构建器创建，不依赖代理配置。
+- 操作手册 `cloudos-single-ssd-pilot.md` 与 `cloudos-lan-guide.zh-CN.md` 不随仓库保存；构建器会从环境变量 `CLOUDOS_DOCS_DIR` 指向的仓库外目录（默认 `<仓库>/docs`，未设置 `CLOUDOS_DOCS_DIR` 时）读取并打包，文件不存在则跳过，不会导致构建失败。要随介质附带可执行：本机 `CLOUDOS_DOCS_DIR=E:/CloudOS-docs`。
 
 ## 通用安装的 Windows 独立引导
 
@@ -39,6 +40,6 @@ Live 和 staging 共用以下输入：
 - `config/` 存放 Live 配置；`cloudos/systemd/` 是单元文件的唯一来源。Live 构建每次在 `cloudos/build/live-build/config/includes.chroot/` 重建载荷，只从源模板取明确需要的策略文件，旧的脚本、工具和二进制缓存不会混入镜像。
 - 标准构建使用 Debian 签名 shim/GRUB、Go 安装器和运行时，随附 `cloudos-vhdxprep.exe` 和 `cloudos-datamount.exe`。不构建或复制实验 `CloudOSLayer.efi`、`cloudos-driverprep.exe`，无需为此安装 Clang/LLD。实验的独立过程见[固件开发说明](../firmware/uefi/README.md)。
 - GUI 使用非 root 的 `tci` 账户。保留 `live-config.noroot` 和 `live-config.nottyautologin`；不要分发终端凭据、磁盘登记信息、Windows 或 WinPE。
-- Live 镜像随附 `cloudos-lan-provision`，在 `/usr/local/sbin` 中必须为 `root:root 0700`；Windows staging 归档不作为 Unix 权限来源。首装仍须在目标机绑定本机磁盘和可信 Windows 引导资产，通用介质不预置任何机器的策略。参见[局域网同传指南](../../docs/cloudos-lan-guide.zh-CN.md)。
-- ISO 输出为 `cloudos/output/cloudos-live-amd64.iso`。发布前回读校验和并在独占测试台验证默认冷启动、GUI 点击与文本终端；不要把构建成功当作 Windows 已启动。见[试点指南](../../docs/cloudos-single-ssd-pilot.md)和[介质验收记录](../../docs/cloudos-single-ssd-pilot-validation.md)。
+- Live 镜像随附 `cloudos-lan-provision`，在 `/usr/local/sbin` 中必须为 `root:root 0700`；Windows staging 归档不作为 Unix 权限来源。首装仍须在目标机绑定本机磁盘和可信 Windows 引导资产，通用介质不预置任何机器的策略。参见局域网同传指南（仓库外文档 `cloudos-lan-guide.zh-CN.md`）。
+- ISO 输出为 `cloudos/output/cloudos-live-amd64.iso`。发布前回读校验和并在独占测试台验证默认冷启动、GUI 点击与文本终端；不要把构建成功当作 Windows 已启动。见试点指南（`cloudos-single-ssd-pilot.md`）和介质验收记录（`cloudos-single-ssd-pilot-validation.md`，均在仓库外文档目录）。
 - 构建钩子调用 `cloudos-install check-source --source-root /`，共用安装器的目录权限、内核、initramfs、Debian 包与签名检查，不读取目标盘或更改 UEFI。重打包现有 ISO 时也应在最终 SquashFS 的只读挂载点执行同一检查；此步骤不代替拔 ISO 冷启动。
