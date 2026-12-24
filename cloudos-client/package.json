@@ -3,6 +3,7 @@
   "productName": "CloudOS",
   "version": "0.1.0",
   "description": "CloudOS local boot selector and maintenance client",
+  "license": "GPL-3.0-only",
   "main": "out/main/index.js",
   "scripts": {
     "dev": "npm run preview:cloudos",
