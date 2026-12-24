@@ -100,8 +100,16 @@ try {
     Invoke-Checked $verifier @('/v', '/w', (Join-Path $scratch 'CloudOSLayerDisk.inf'))
     Invoke-Checked $verifier @('/v', '/h', (Join-Path $scratch 'CloudOSLayerDisk.inf'))
     Invoke-Checked $Python @((Join-Path $PSScriptRoot 'verify_pe.py'), (Join-Path $scratch 'CloudOSLayerDisk.sys'))
-    $files = @('CloudOSLayerDisk.inf', 'CloudOSLayerDisk.sys', 'CloudOSLayerDisk.pdb', 'README.md')
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination $scratch
+    $readmeSource = Join-Path $PSScriptRoot 'README.md'
+    if (-not (Test-Path -LiteralPath $readmeSource)) {
+        $docsRoot = if ($env:CLOUDOS_DOCS_DIR) { $env:CLOUDOS_DOCS_DIR } else { 'E:\CloudOS-docs' }
+        $readmeSource = Join-Path $docsRoot 'cloudos\windows\layerdisk\README.md'
+    }
+    $files = @('CloudOSLayerDisk.inf', 'CloudOSLayerDisk.sys', 'CloudOSLayerDisk.pdb')
+    if (Test-Path -LiteralPath $readmeSource) {
+        Copy-Item -LiteralPath $readmeSource -Destination (Join-Path $scratch 'README.md')
+        $files += 'README.md'
+    }
     foreach ($file in $files) {
         Copy-Item -LiteralPath (Join-Path $scratch $file) -Destination $output
     }

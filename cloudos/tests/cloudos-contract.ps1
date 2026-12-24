@@ -77,14 +77,15 @@ $paths = @(
   "cloudos\core\cmd\cloudos-install\main.go",
   "guestool\cmd\cloudos-guest-repair\main_windows_amd64.go",
   "guestool\cmd\cloudos-guest-repair\install.ps1",
-  "cloudos\core\internal\disklayout\README.md",
-  "cloudos\core\cmd\cloudos-vhdxprep\README.md",
-  "guestool\cmd\cloudos-datamount\README.md",
   "cloudos\systemd\cloudos-boot-menu.service",
   "cloudos\systemd\cloudos-gui.service"
 )
 foreach ($path in $paths) {
   Assert-PathExists $path
+}
+foreach ($text in $builder, $staging) {
+  Assert-Contains $text 'installer.md' 'Builder must stage the installer manual'
+  Assert-Contains $text 'winpe.md' 'Builder must stage the WinPE manual'
 }
 
 foreach ($component in 'cmd/cloudos-guest-repair','cmd/cloudos-datamount','internal/guestrepair','internal/datamount') {
