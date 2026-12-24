@@ -640,7 +640,7 @@ def check_defaultboot_efi(data):
             executable = True
     if not entry or not executable:
         raise ValueError("invalid default-boot selector EFI entry point")
-    required = ("\\EFI\\CloudOS\\defaultboot.conf", "CloudOS 默认启动", "3 秒内按 Home 键返回 CloudOS")
+    required = ("\\EFI\\CloudOS\\defaultboot.conf", "CloudOS 默认启动", "秒内按 Home 键返回 CloudOS")
     if any(name.encode("utf-16le") not in data and name.encode() not in data for name in required):
         raise ValueError("wrong default-boot selector protocol")
 

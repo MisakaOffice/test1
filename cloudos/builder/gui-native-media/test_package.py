@@ -71,7 +71,7 @@ def mock_defaultboot_efi():
     struct.pack_into("<I", image, 64 + 264 + 36, 0x60000020)
     image.extend("\\EFI\\CloudOS\\defaultboot.conf".encode("utf-16le"))
     image.extend("CloudOS 默认启动".encode())
-    image.extend("3 秒内按 Home 键返回 CloudOS".encode())
+    image.extend("5 秒内按 Home 键返回 CloudOS".encode())
     return image.ljust(1024, b"\0")
 
 
