@@ -5,6 +5,8 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+UMask=0077
+Environment=CONFIG_PATH=/etc/guestool/agent.json
 ExecStart=/usr/local/bin/guestool-linux
 Restart=always
 RestartSec=5

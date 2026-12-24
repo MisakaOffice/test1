@@ -4,14 +4,16 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
 
-	"clouddesktop/guestool/internal/vhdhandoff"
-	"clouddesktop/guestool/internal/vhdx"
+	"clouddesktop/shared/cachelayout"
+	"clouddesktop/shared/vhdhandoff"
+	"clouddesktop/shared/vhdx"
 )
 
 const (
@@ -61,7 +63,8 @@ func (native *windowsBackend) readHandoff() (_ pendingClaim, err error) {
 		return nil, fmt.Errorf("verify bound P4 volume: %w", err)
 	}
 	root := strings.TrimSuffix(cache.volume, `\`)
-	path := root + `\CloudOS\Control\` + vhdhandoff.PendingName
+	control := root + `\` + filepath.FromSlash(cachelayout.Control)
+	path := control + `\` + vhdhandoff.PendingName
 	var paths pinnedPaths
 	var file *os.File
 	handoffOpened := false
@@ -73,7 +76,7 @@ func (native *windowsBackend) readHandoff() (_ pendingClaim, err error) {
 			err = errors.Join(err, paths.close())
 		}
 	}()
-	for _, directory := range []string{cache.volume, root + `\CloudOS`, root + `\CloudOS\Control`} {
+	for _, directory := range []string{cache.volume, filepath.Dir(control), control} {
 		if err := paths.directory(directory, directory); err != nil {
 			if absent(err) && directory != cache.volume {
 				return nil, nil
@@ -141,7 +144,8 @@ func (native *windowsBackend) openDisk(request selection) (_ virtualDisk, err er
 		return nil, errors.New("P4 binding changed after handoff")
 	}
 	root := strings.TrimSuffix(cache.volume, `\`)
-	ownerDirectory := root + `\CloudOS\UserData\` + request.ownerID
+	data := root + `\` + filepath.FromSlash(cachelayout.UserData)
+	ownerDirectory := data + `\` + request.ownerID
 	path := ownerDirectory + `\` + request.diskID + `.vhdx`
 	var paths pinnedPaths
 	var disk *windowsDisk
@@ -151,7 +155,7 @@ func (native *windowsBackend) openDisk(request selection) (_ virtualDisk, err er
 			err = errors.Join(err, disk.close())
 		}
 	}()
-	for _, directory := range []string{cache.volume, root + `\CloudOS`, root + `\CloudOS\UserData`, ownerDirectory} {
+	for _, directory := range []string{cache.volume, filepath.Dir(data), data, ownerDirectory} {
 		if err := paths.directory(directory, directory); err != nil {
 			return nil, fmt.Errorf("verify personal disk directory: %w", err)
 		}

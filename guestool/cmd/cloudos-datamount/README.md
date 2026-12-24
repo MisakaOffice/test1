@@ -1,6 +1,6 @@
 # CloudOS personal-disk service
 
-`cloudos-datamount.exe` is an optional Windows x64 Service Control Manager executable. Its SCM name is `CloudOSDataMount`. It accepts no arguments and has no installer, diagnostic attach mode, driver, or dependency on GuestTool. This directory does not provision or start the service. A configured instance must run as LocalSystem with `SeTcbPrivilege` and `SeManageVolumePrivilege` available.
+`cloudos-datamount.exe` is an optional Guestool Windows x64 service. Its SCM name is `CloudOSDataMount`. It accepts no arguments and has no installer, diagnostic attach mode, driver, or dependency on the management agent or network. This directory does not provision or start the service. A configured instance must run as LocalSystem with `SeTcbPrivilege` and `SeManageVolumePrivilege` available.
 
 ## Provisioning contract
 
@@ -43,7 +43,7 @@ After an authorized test boot, use `sc.exe queryex CloudOSDataMount` and correla
 
 ## Verification
 
-From `guestool`: `go test -count=1 ./internal/datamount ./internal/vhdhandoff` uses mocks and synthetic bytes only; `GOOS=windows GOARCH=amd64 go build ./internal/datamount ./cmd/cloudos-datamount` compiles the backend and executable. On PowerShell use `$env:GOOS='windows'; $env:GOARCH='amd64'` before `go build`. These checks do not exercise actual Windows attachment.
+From `guestool`: `go test -count=1 ./internal/datamount clouddesktop/shared/vhdhandoff` uses mocks and synthetic bytes only; `GOOS=windows GOARCH=amd64 go build ./internal/datamount ./cmd/cloudos-datamount` compiles the backend and executable. On PowerShell use `$env:GOOS='windows'; $env:GOARCH='amd64'` before `go build`. These checks do not exercise actual Windows attachment.
 
 The positive acceptance fixture requires separate authorization: use a **new disposable x64 Windows VM and disposable CloudOS-layout disk**, not an existing VM, a host volume, or D15. Prepare P4 and a fresh independent NTFS VHDX with unique GPT IDs and the ACLs above, seed a marker, and provision the protected config into the offline test image. In that test guest only, use SCM to provision the service and validate:
 

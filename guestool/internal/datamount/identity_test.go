@@ -5,8 +5,19 @@ import (
 	"strings"
 	"testing"
 
-	"clouddesktop/guestool/internal/vhdx"
+	"clouddesktop/shared/vhdx"
 )
+
+func TestPersonalDiskOwnerPathComponent(t *testing.T) {
+	if !safeComponent("user_01-lab") {
+		t.Fatal("valid owner directory rejected")
+	}
+	for _, value := range []string{`..`, `..\new`, `file:stream`, `NUL`, `lpt9`, `con`, `user.`, `\\.\PhysicalDrive9`, `E:raw`, ``} {
+		if safeComponent(value) {
+			t.Errorf("accepted unsafe owner directory %q", value)
+		}
+	}
+}
 
 func TestParseProtectedConfiguration(t *testing.T) {
 	key := strings.Repeat("ab", 32)

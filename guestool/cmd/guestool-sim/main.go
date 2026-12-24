@@ -8,12 +8,10 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
-
-	"clouddesktop/guestool/internal/agent"
 )
 
 func main() {
-	serverURL := flag.String("server", "http://127.0.0.1:8080", "TCI Server URL")
+	serverURL := flag.String("server", "http://127.0.0.1:8080", "Base URL of a development service implementing /api/agent")
 	count := flag.Int("count", 1, "number of simulated terminals")
 	interval := flag.Duration("interval", 5*time.Second, "heartbeat and task polling interval")
 	flag.Parse()
@@ -22,7 +20,7 @@ func main() {
 	defer stop()
 
 	log.Printf("starting guestool simulator server=%s count=%d interval=%s", *serverURL, *count, *interval)
-	if err := agent.RunSimulator(ctx, agent.SimulatorConfig{
+	if err := RunSimulator(ctx, SimulatorConfig{
 		ServerURL: *serverURL,
 		Count:     *count,
 		Interval:  *interval,

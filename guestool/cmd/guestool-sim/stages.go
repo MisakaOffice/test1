@@ -1,9 +1,15 @@
-package agent
+package main
 
-func StagesForTask(task Task) []StageProgress {
-	switch task.Type {
+type StageProgress struct {
+	Stage    string
+	Progress int
+	Status   string
+}
+
+func simulatedStages(taskType string) []StageProgress {
+	switch taskType {
 	case "create_snapshot", "restore_snapshot", "apply_system_template", "restore_system":
-		return goRuntimeStages()
+		return simulatedDiskStages()
 	case "predownload_image", "capture_image":
 		return []StageProgress{
 			{Stage: "downloading", Progress: 35},
@@ -34,7 +40,7 @@ func StagesForTask(task Task) []StageProgress {
 	}
 }
 
-func goRuntimeStages() []StageProgress {
+func simulatedDiskStages() []StageProgress {
 	return []StageProgress{
 		{Stage: "preflight", Progress: 5},
 		{Stage: "qcow2-verified", Progress: 20},

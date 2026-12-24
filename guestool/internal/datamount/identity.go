@@ -12,8 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"clouddesktop/guestool/internal/vhdhandoff"
-	"clouddesktop/guestool/internal/vhdx"
+	"clouddesktop/shared/vhdhandoff"
+	"clouddesktop/shared/vhdx"
 )
 
 var pathComponent = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)

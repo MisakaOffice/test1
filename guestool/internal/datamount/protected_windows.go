@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"unsafe"
 
-	"clouddesktop/guestool/internal/vhdhandoff"
+	"clouddesktop/shared/vhdhandoff"
 )
 
 const (

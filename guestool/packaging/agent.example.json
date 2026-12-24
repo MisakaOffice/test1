@@ -1,0 +1,11 @@
+{
+  "auto_join": true,
+  "instance_id": "",
+  "state_dir": "",
+  "allow_power": false,
+  "allow_return": false,
+  "cloudos_default_boot_confirmed": false,
+  "allow_discovery": false,
+  "discovery_interface": "",
+  "agent_mode": "guest"
+}

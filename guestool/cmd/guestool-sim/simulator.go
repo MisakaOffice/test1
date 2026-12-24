@@ -1,4 +1,4 @@
-package agent
+package main
 
 import (
 	"context"
@@ -6,6 +6,8 @@ import (
 	"log"
 	"sync"
 	"time"
+
+	"clouddesktop/guestool/internal/agent"
 )
 
 type SimulatorConfig struct {
@@ -35,10 +37,10 @@ func RunSimulator(ctx context.Context, cfg SimulatorConfig) error {
 }
 
 func runOne(ctx context.Context, cfg SimulatorConfig, index int) {
-	client := NewClient(cfg.ServerURL)
+	client := agent.NewClient(cfg.ServerURL)
 	mac := fmt.Sprintf("02:00:00:00:%02x:%02x", index/255, index%255)
 	name := fmt.Sprintf("sim-pc-%02d", index)
-	reg, err := client.Register(RegisterRequest{
+	reg, err := client.Register(ctx, agent.RegisterRequest{
 		Name:      name,
 		MAC:       mac,
 		IP:        fmt.Sprintf("192.168.1.%d", 20+index),
@@ -62,11 +64,11 @@ func runOne(ctx context.Context, cfg SimulatorConfig, index int) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := client.Heartbeat(HeartbeatRequest{Status: "online_guest", IP: fmt.Sprintf("192.168.1.%d", 20+index), CurrentSystem: "simulated"}); err != nil {
+			if err := client.Heartbeat(ctx, agent.HeartbeatRequest{Status: "online_guest", IP: fmt.Sprintf("192.168.1.%d", 20+index), CurrentSystem: "simulated"}); err != nil {
 				log.Printf("[%s] heartbeat failed: %v", name, err)
 				continue
 			}
-			tasks, err := client.Tasks()
+			tasks, err := client.Tasks(ctx)
 			if err != nil {
 				log.Printf("[%s] task poll failed: %v", name, err)
 				continue
@@ -78,8 +80,8 @@ func runOne(ctx context.Context, cfg SimulatorConfig, index int) {
 	}
 }
 
-func executeTask(ctx context.Context, client *Client, name string, task Task) {
-	for _, stage := range StagesForTask(task) {
+func executeTask(ctx context.Context, client *agent.Client, name string, task agent.Task) {
+	for _, stage := range simulatedStages(task.Type) {
 		select {
 		case <-ctx.Done():
 			return
@@ -89,11 +91,11 @@ func executeTask(ctx context.Context, client *Client, name string, task Task) {
 		if status == "" {
 			status = "running"
 		}
-		err := client.ReportProgress(task.ID, TaskProgressRequest{
+		err := client.ReportProgress(ctx, task.ID, agent.TaskProgressRequest{
 			Status:   status,
 			Progress: stage.Progress,
 			Stage:    stage.Stage,
-			Message:  fmt.Sprintf("%s %s", task.Type, stage.Stage),
+			Message:  fmt.Sprintf("[simulated] %s %s", task.Type, stage.Stage),
 		})
 		if err != nil {
 			log.Printf("[%s] report task %d failed: %v", name, task.ID, err)

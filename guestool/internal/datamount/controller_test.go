@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"clouddesktop/guestool/internal/vhdhandoff"
+	"clouddesktop/shared/vhdhandoff"
 )
 
 const (

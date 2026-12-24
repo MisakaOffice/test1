@@ -11,8 +11,8 @@ import (
 	"time"
 	"unsafe"
 
-	"clouddesktop/guestool/internal/vhdhandoff"
-	"clouddesktop/guestool/internal/vhdx"
+	"clouddesktop/shared/vhdhandoff"
+	"clouddesktop/shared/vhdx"
 )
 
 const (
