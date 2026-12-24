@@ -101,7 +101,7 @@
 
 ## 8. Git 规范
 
-- 仓库身份（本地配置）：`user.name = JiuXia2025`、`user.email = 2025226181@qq.com`；远端 `origin = https://github.com/MatrixClass/OpenTCI.git`；默认分支 `main`，本地工作分支 `codex/tci-mvp` 跟踪 `origin/main`。
+- 仓库身份（本地配置）：`user.name = JiuXia2025`、`user.email = 2025226181@qq.com`；远端 `origin = https://github.com/MatrixClass/OpenTCI.git`；默认分支 `main`，本地工作分支 `main` 跟踪 `origin/main`。
 - 提交信息使用英文 Conventional Commits 前缀：`feat:`、`fix:`、`docs:`、`chore:`、`refactor:`、`test:`，正文说明改了什么与为什么；按模块/主题拆分提交，不要把无关改动混在一起。
 - **严禁提交脏文件**（见下方 8.1 节）；提交前必须检查 `git status --short` 与 `git diff --cached --stat`，`gofmt` 与相关测试必须通过。
 - 默认**不要**使用 `git push --force`、重写已推送历史或 `--no-verify`；确需变基/改写需先得到用户明确同意。
