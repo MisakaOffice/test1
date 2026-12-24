@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 
+	"clouddesktop/cloudos/core/internal/defaultboot"
 	"clouddesktop/cloudos/core/internal/disklayout"
 )
 
@@ -38,42 +40,67 @@ func RepairStandaloneCache(ctx context.Context, claim func() error) (CacheRepair
 	}
 	defer lock.Close()
 	err = disklayout.WithReadOnlyCachePool(ctx, func(pool disklayout.InstalledPool) error {
-		pending, err := standaloneCatalog(pool).PendingWindowsBoot()
+		catalog := standaloneCatalog(pool)
+		pending, err := catalog.PendingWindowsBoot()
 		if err != nil {
 			return err
 		}
-		if pending == nil || pending.PoolID == "" || !windowsBootEntry.MatchString(pending.FirmwareEntry) {
-			return errors.New("没有找到上次启动的 Windows 记录，无法自动修复。请把硬盘接到 Windows 电脑运行 chkdsk 修复 WINCACHE 分区")
+		var cfg defaultboot.Config
+		configured := false
+		if pending == nil {
+			if cfg, configured, err = readDefaultWindowsBoot(ctx, pool); err != nil {
+				return err
+			}
+		}
+		target, ok, err := standaloneCacheRepairTarget(pending, cfg, configured, catalog)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("没有找到上次启动的 Windows 记录，且未设置可自动修复的 Windows 默认启动。请通过 UEFI 启动菜单启动上次使用的 Windows 并正常关机，或把硬盘接到 Windows 电脑运行 chkdsk 修复 WINCACHE 分区")
 		}
 		var state identity
-		var target InstanceBCDTarget
+		var bcdTarget InstanceBCDTarget
+		var entry string
 		err = withStandaloneWindows(ctx, pool, false, func(boot standaloneWindows) error {
-			state, target = boot.state, boot.target(pending.PoolID, pending.InstanceID)
-			selection, err := checkInstanceEFIStore(linuxEFI{}, boot.state, target)
+			state, bcdTarget = boot.state, boot.target(target.PoolID, target.InstanceID)
+			selection, err := checkInstanceEFIStore(linuxEFI{}, boot.state, bcdTarget)
 			if err != nil {
 				return err
 			}
-			if selection.entry.name != pending.FirmwareEntry {
-				return fmt.Errorf("上次启动的 UEFI 启动项 %s 已不存在或已改变，请重新部署独立引导", pending.FirmwareEntry)
+			if target.FirmwareEntry != "" && selection.entry.name != target.FirmwareEntry {
+				return fmt.Errorf("上次启动的 UEFI 启动项 %s 已不存在或已改变，请重新部署独立引导", target.FirmwareEntry)
 			}
+			entry = selection.entry.name
 			return nil
 		})
 		if err != nil {
 			return err
 		}
-		if err := writeRepairIntent(linuxEFI{}, pending.InstanceID); err != nil {
+		if err := writeRepairIntent(linuxEFI{}, target.InstanceID); err != nil {
 			return err
 		}
 		if err := claim(); err != nil {
 			return errors.Join(err, clearRepairIntent(linuxEFI{}))
 		}
-		if err := scheduleInstanceEFIStore(ctx, linuxEFI{}, state, target, pending.FirmwareEntry); err != nil {
+		if err := scheduleInstanceEFIStore(ctx, linuxEFI{}, state, bcdTarget, entry); err != nil {
 			return errors.Join(err, clearRepairIntent(linuxEFI{}))
 		}
-		receipt = CacheRepairReceipt{InstanceID: pending.InstanceID, FirmwareEntry: pending.FirmwareEntry, Status: "repair-scheduled"}
+		receipt = CacheRepairReceipt{InstanceID: target.InstanceID, FirmwareEntry: entry, Status: "repair-scheduled"}
 		return nil
 	})
 	return receipt, err
+}
+
+func readDefaultWindowsBoot(ctx context.Context, pool disklayout.InstalledPool) (defaultboot.Config, bool, error) {
+	var cfg defaultboot.Config
+	var configured bool
+	err := pool.WithWindowsESP(ctx, false, func(root *os.Root, _ io.ReaderAt, _, _ uint64) error {
+		var readErr error
+		cfg, configured, readErr = readDefaultBootConfig(root)
+		return readErr
+	})
+	return cfg, configured, err
 }
 
 // clearConsumedRepairIntent removes a repair intent left behind when the
