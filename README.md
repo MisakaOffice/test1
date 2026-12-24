@@ -1,5 +1,7 @@
 # OpenTCI（opentci）
 
+[![CI](https://github.com/MatrixClass/OpenTCI/actions/workflows/ci.yml/badge.svg)](https://github.com/MatrixClass/OpenTCI/actions/workflows/ci.yml)
+
 > **状态：待完善（Work in Progress）**
 > 本 README 为初稿，项目介绍、架构说明、快速开始与部署流程等内容均待补充。
 
@@ -23,6 +25,7 @@ OpenTCI 是一套云桌面 / 终端计算基础设施项目，涵盖系统镜像
 
 - [BUILD.md](./BUILD.md) — 编译文档（工具链、分模块构建、统一打包、ISO 与 staging 构建）
 - [DEPLOY.md](./DEPLOY.md) — 部署文档（管理端、终端代理、CloudOS 安装、局域网同传与安全注意事项）
+- [AGENTS.md](./AGENTS.md) — 开发规范（面向 AI 编码智能体与贡献者的代码、测试、文档与 Git 约定）
 
 ## 构建与测试（初稿，待完善）
 

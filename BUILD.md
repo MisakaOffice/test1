@@ -200,7 +200,20 @@ sudo bash cloudos/builder/build-live-iso.sh
 
 不要随意移动这些文件位置：ISO、staging、`stage-datamount.go`、`build-windows-helpers` 和驱动打包脚本均直接读取上述路径。其他设计文档与历史 README 归档在代码区之外（当前本地位于 `E:\CloudOS-docs`）。
 
-## 6. 常见问题
+## 6. 持续集成（CI）
+
+仓库使用 GitHub Actions，配置见 `.github/workflows/ci.yml`，在推送到 `main`、向 `main` 提 PR 以及手动触发时运行，包含 4 个并行任务：
+
+| 任务 | 运行环境 | 检查内容 |
+| --- | --- | --- |
+| `go` | ubuntu-latest + Go 1.27.x | `gofmt -l` 格式检查；7 个 Go 模块逐个执行 `GOWORK=off go vet` 与 `go test`（桌面模块带 `-tags mygo_nowebview`） |
+| `cloudos-client` | ubuntu-latest + Node 22 | `npm ci`、`npm run typecheck`、`npm test`（Vitest）、`npm run build` |
+| `packaging` | ubuntu-latest + Python 3.12 | `python -B -m unittest discover -s packaging -v` |
+| `contracts` | windows-latest + Go 1.27.x | PowerShell 合同测试：`cloudos/tests/native-packaging.ps1`、`cloudos/tests/cloudos-contract.ps1` |
+
+本地提交前可按第 3 节与各组件说明在本地跑通同样的检查；CI 依赖 `.github/workflows/ci.yml` 中声明的工具链版本（Go `1.27.x`、Node 22、Python 3.12）。
+
+## 7. 常见问题
 
 1. **`GOWORK` 报错或找不到本地 replace 模块**：确认在对应模块目录执行且已设置 `GOWORK=off`，不要自行新增 `go.work` 提交进仓库。
 2. **桌面模块提示需要 go1.27.3**：当前本机 Go 为 1.26.3 时，`go` 会自动尝试下载 1.27.3 工具链；离线机器请预先安装 1.27.3。
