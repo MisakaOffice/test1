@@ -32,7 +32,8 @@ def compile_go(stage, product, target, version=None):
                GOWORK="off", GOTOOLCHAIN="go1.27.3", GOFLAGS="", GOENV="off", GOEXPERIMENT="")
     for name in commands(product, target):
         desktop = name.endswith("-desktop")
-        module = ROOT / product / "desktop" if desktop else ROOT / product
+        source_dir = "manager" if product == "cluster" else product
+        module = ROOT / source_dir / "desktop" if desktop else ROOT / source_dir
         package = "." if desktop else f"./cmd/{name}"
         output = stage / (name + (".exe" if target == "windows" else ""))
         tags = ["-tags", "mygo_nowebview"] if desktop else []

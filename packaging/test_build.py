@@ -83,7 +83,8 @@ class PackagingTests(unittest.TestCase):
                     build.compile_go(Path(folder), product, target)
                     command = run.call_args.args[0]
                     self.assertEqual(command[command.index("-tags") + 1], "mygo_nowebview")
-                    self.assertEqual(run.call_args.kwargs["cwd"], build.ROOT / product / "desktop")
+                    source_dir = "manager" if product == "cluster" else product
+                    self.assertEqual(run.call_args.kwargs["cwd"], build.ROOT / source_dir / "desktop")
 
     def test_guestool_reports_release_version(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(build.subprocess, 'run') as run:
