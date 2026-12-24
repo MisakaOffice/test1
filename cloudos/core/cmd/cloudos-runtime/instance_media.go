@@ -85,6 +85,9 @@ func instanceMedia(ctx context.Context, op string, args map[string]json.RawMessa
 					if err == nil {
 						err = catalog.Rename(id, name)
 					}
+					if err == nil {
+						err = factorynative.RefreshDefaultBootLabel(ctx, id, name)
+					}
 				}
 				if err != nil {
 					return err

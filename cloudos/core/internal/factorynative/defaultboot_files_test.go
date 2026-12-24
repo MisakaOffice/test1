@@ -137,6 +137,24 @@ func TestDefaultBootFileUpdateAndClearRemoveStagedLinuxFiles(t *testing.T) {
 	}
 }
 
+func TestUpdateDefaultBootLabelMatchesOnlyTargetInstance(t *testing.T) {
+	const (
+		current = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		other   = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	)
+	cfg := defaultboot.Config{Kind: defaultboot.KindWindows, InstanceID: current, Label: "旧名称"}
+	if next, changed := updateDefaultBootLabel(cfg, other, "新名称"); changed || next != cfg {
+		t.Fatalf("unrelated instance changed: %#v", next)
+	}
+	next, changed := updateDefaultBootLabel(cfg, current, " 新名称 ")
+	if !changed || next.Label != "新名称" || next.InstanceID != current || next.Kind != defaultboot.KindWindows {
+		t.Fatalf("matching instance was not updated: %#v", next)
+	}
+	if _, changed := updateDefaultBootLabel(next, current, "新名称"); changed {
+		t.Fatal("unchanged label rewrote configuration")
+	}
+}
+
 func TestRetryBootESPWriteRetriesForegroundContention(t *testing.T) {
 	attempts := 0
 	err := retryBootESPWrite(t.Context(), func() error {

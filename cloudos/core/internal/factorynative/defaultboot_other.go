@@ -43,3 +43,7 @@ func ClearDefaultBootForInstanceLocked(context.Context, string) error {
 func RefreshDefaultBootForLinux(context.Context, string) error {
 	return errors.ErrUnsupported
 }
+
+func RefreshDefaultBootLabel(context.Context, string, string) error {
+	return errors.ErrUnsupported
+}

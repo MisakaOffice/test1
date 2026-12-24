@@ -12,11 +12,44 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"clouddesktop/cloudos/core/internal/defaultboot"
 )
 
 const factoryLinuxSelectorPath = "EFI/CloudOS/cloudos-linux.env"
+
+func defaultBootLabel(name string) string {
+	name = strings.TrimSpace(name)
+	var builder strings.Builder
+	for _, char := range name {
+		if unicode.IsControl(char) {
+			char = ' '
+		}
+		if builder.Len()+utf8.RuneLen(char) > 96 {
+			break
+		}
+		builder.WriteRune(char)
+	}
+	label := strings.TrimSpace(builder.String())
+	if label == "" {
+		return "default system"
+	}
+	return label
+}
+
+func updateDefaultBootLabel(cfg defaultboot.Config, instanceID, name string) (defaultboot.Config, bool) {
+	if !strings.EqualFold(cfg.InstanceID, instanceID) {
+		return cfg, false
+	}
+	label := defaultBootLabel(name)
+	if cfg.Label == label {
+		return cfg, false
+	}
+	cfg.Label = label
+	return cfg, true
+}
 
 func verifyEmptyGrubSelectorBlock(data []byte) error {
 	if len(data) != 1024 {

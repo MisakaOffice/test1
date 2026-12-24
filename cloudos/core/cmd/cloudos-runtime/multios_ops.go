@@ -209,6 +209,9 @@ func multiosMediaRequest(ctx context.Context, op string, args map[string]json.Ra
 			return nil, true, errors.New("Linux 实例改名参数无效")
 		}
 		res, err := factorynative.RenameP3Instance(ctx, id, strings.TrimSpace(name))
+		if err == nil {
+			err = factorynative.RefreshDefaultBootForLinux(ctx, id)
+		}
 		return res, true, err
 	case "pool-p3-slot":
 		id, idErr := maintenanceText(args, "instanceId")

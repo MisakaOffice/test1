@@ -12,8 +12,6 @@ import (
 	"os"
 	"strings"
 	"syscall"
-	"unicode"
-	"unicode/utf8"
 
 	"clouddesktop/cloudos/core/internal/defaultboot"
 	"clouddesktop/cloudos/core/internal/disklayout"
@@ -32,25 +30,6 @@ type DefaultBootStatus struct {
 	Label         string `json:"label,omitempty"`
 	SelectorReady bool   `json:"selectorReady"`
 	Reason        string `json:"reason,omitempty"`
-}
-
-func defaultBootLabel(name string) string {
-	name = strings.TrimSpace(name)
-	var builder strings.Builder
-	for _, char := range name {
-		if unicode.IsControl(char) {
-			char = ' '
-		}
-		if builder.Len()+utf8.RuneLen(char) > 96 {
-			break
-		}
-		builder.WriteRune(char)
-	}
-	label := strings.TrimSpace(builder.String())
-	if label == "" {
-		return "default system"
-	}
-	return label
 }
 
 func withBootESP(ctx context.Context, writable bool, use func(*os.Root) error) (result error) {
@@ -574,6 +553,30 @@ func RefreshDefaultBootForLinux(ctx context.Context, instanceID string) error {
 			}
 			return writeDefaultBoot(espRoot, cfg)
 		})
+	})
+}
+
+func RefreshDefaultBootLabel(ctx context.Context, instanceID, name string) error {
+	status, err := DefaultBootStatusRead(ctx)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if !status.Configured || !strings.EqualFold(status.InstanceID, instanceID) || status.Label == defaultBootLabel(name) {
+		return nil
+	}
+	return withBootESPWrite(ctx, func(espRoot *os.Root) error {
+		current, configured, readErr := readDefaultBootConfig(espRoot)
+		if readErr != nil || !configured {
+			return nil
+		}
+		next, changed := updateDefaultBootLabel(current, instanceID, name)
+		if !changed {
+			return nil
+		}
+		return writeDefaultBoot(espRoot, next)
 	})
 }
 
