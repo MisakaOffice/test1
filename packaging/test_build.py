@@ -150,6 +150,10 @@ class PackagingTests(unittest.TestCase):
                     self.assertIn("StateDirectory=cloudos-cluster\nStateDirectoryMode=0700\n", unit_text)
 
     def test_native_installer_reproducible(self):
+        try:
+            compiler = build.makensis()
+        except SystemExit as error:
+            self.skipTest(str(error))
         for product in ("cluster", "guestool"):
             results = []
             for _ in range(2):
@@ -158,7 +162,7 @@ class PackagingTests(unittest.TestCase):
                     for name in build.commands(product, "windows"):
                         (stage / f"{name}.exe").write_bytes(name.encode())
                     assets = self.fixture() if product == 'cluster' else {}
-                    installer = build.windows(build.makensis(), stage, product, "1.2.3", assets)
+                    installer = build.windows(compiler, stage, product, "1.2.3", assets)
                     for path, data in assets.items():
                         self.assertEqual((stage / path).read_bytes(), data)
                     results.append(installer.read_bytes())

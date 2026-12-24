@@ -81,9 +81,15 @@ func TestVerifiedBootReceiptSkipsUnchangedHashAndCatchesRewrites(t *testing.T) {
 func TestBootReceiptsPruneStaleRevisionsAndKeepBase(t *testing.T) {
 	catalog := separateCatalog(t)
 	parent := bytes.Repeat([]byte("base"), 900001)
-	id := enrollInstance(t, catalog, map[Role]string{RoleV0: string(parent), RoleV1: "v1", RoleActive: "leaf", RoleBootConfig: "boot"})
+	request := stageInstance(t, catalog, map[Role]string{RoleV0: string(parent), RoleV1: "v1", RoleActive: "leaf", RoleBootConfig: "boot"})
+	request.V1Revision = 1
+	instance, err := catalog.Enroll(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := instance.InstanceID
 	reserveReturnInstance(t, catalog, id)
-	err := catalog.withStore(true, false, func(store *store, state *state) error {
+	err = catalog.withStore(true, false, func(store *store, state *state) error {
 		instance := state.Instances[id]
 		base := instance.artifact(RoleV0)
 		file, info, err := store.openRegular(filepath.Join(store.instanceDir(id), base.Name), os.O_RDONLY)
