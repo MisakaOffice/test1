@@ -1,0 +1,298 @@
+.cloudos-kiosk {
+  min-height: 100vh;
+  box-sizing: border-box;
+  padding: 36px 48px;
+  color: #e6edf7;
+  background: radial-gradient(circle at top right, #17365d 0%, #08111f 48%, #050912 100%);
+  overflow: auto;
+}
+
+.cloudos-kiosk-header,
+.section-heading,
+.cloudos-kiosk-grid {
+  display: flex;
+  align-items: center;
+}
+
+.cloudos-kiosk-header {
+  justify-content: space-between;
+  margin-bottom: 26px;
+}
+
+.cloudos-brand-block {
+  padding-left: 2px;
+}
+
+.cloudos-kiosk-header h1 {
+  margin: 4px 0;
+  color: #fff;
+  font-size: 34px;
+}
+
+.cloudos-kiosk-header p,
+.muted,
+.system-card-meta,
+.system-card-snapshot {
+  color: #9db0c8;
+}
+
+.cloudos-kicker {
+  color: #65b7ff;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+}
+
+.cloudos-kiosk-grid {
+  align-items: flex-start;
+  gap: 24px;
+}
+
+.cloudos-system-panel {
+  flex: 1;
+  min-width: 0;
+}
+
+.cloudos-side-panel {
+  width: 330px;
+}
+
+.section-heading {
+  justify-content: space-between;
+  margin: 16px 0 12px;
+  color: #dce8f7;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.cloudos-panel-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.cloudos-panel-heading .section-heading {
+  margin: 0 0 4px;
+}
+
+.cloudos-panel-subtitle {
+  color: #8ca5c2;
+  font-size: 13px;
+}
+
+.cloudos-system-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+  gap: 18px;
+}
+
+.cloudos-system-card.ant-card,
+.cloudos-side-panel .ant-card {
+  color: #dce8f7;
+  background: rgba(17, 31, 51, 0.88);
+  border-color: #284866;
+}
+
+.cloudos-system-card.selected {
+  border-color: #4da8ff;
+  box-shadow: 0 0 0 2px rgba(77, 168, 255, 0.24);
+}
+
+.cloudos-system-card:not(.selected):hover {
+  border-color: #356b9e;
+  transform: translateY(-2px);
+}
+
+.cloudos-system-card {
+  cursor: pointer;
+  transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+}
+
+.cloudos-system-card .ant-card-head-title,
+.cloudos-side-panel .ant-card-head-title {
+  color: #fff;
+}
+
+.system-card-meta,
+.system-card-snapshot {
+  margin-bottom: 10px;
+}
+
+.system-card-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 14px;
+  color: #b8c9dc;
+  font-size: 13px;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #36d399;
+  box-shadow: 0 0 0 3px rgba(54, 211, 153, 0.14);
+}
+
+.system-card-actions {
+  width: 100%;
+}
+
+.system-card-actions .ant-btn {
+  flex: 1;
+}
+
+.disk-name {
+  margin-bottom: 8px;
+  color: #fff;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.snapshot-heading {
+  margin-top: 28px;
+}
+
+.terminal-info-card {
+  margin-bottom: 10px;
+}
+
+.terminal-info-title {
+  margin-bottom: 8px;
+  color: #fff;
+  font-weight: 700;
+}
+
+.cloudos-bottom-actions {
+  display: flex;
+  justify-content: center;
+  gap: 20px;
+  margin-top: 34px;
+  padding-top: 20px;
+  border-top: 1px solid rgba(111, 152, 196, 0.2);
+}
+
+.cloudos-operation-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  margin: 0 0 16px;
+  color: #d9edff;
+  background: rgba(25, 77, 124, 0.55);
+  border: 1px solid rgba(91, 169, 235, 0.48);
+  border-radius: 8px;
+}
+
+.cloudos-operation-stage {
+  margin-left: auto;
+  color: #9fc8eb;
+  font-size: 12px;
+}
+
+.cloudos-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: cloudos-spin 800ms linear infinite;
+}
+
+@keyframes cloudos-spin {
+  to { transform: rotate(360deg); }
+}
+
+.cloudos-bottom-action {
+  display: flex;
+  min-width: 96px;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  color: #a9bdd5;
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.cloudos-bottom-action:hover {
+  color: #fff;
+  background: rgba(68, 137, 207, 0.22);
+}
+
+.cloudos-bottom-action.power:hover {
+  color: #ff9d9d;
+}
+
+.cloudos-bottom-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  color: #c4dcf7;
+  font-size: 21px;
+  border: 1px solid #3e6b97;
+  border-radius: 50%;
+}
+
+.add-image-dropzone {
+  padding: 32px 20px;
+  text-align: center;
+  background: #f5f9ff;
+  border: 1px dashed #7ca9d7;
+  border-radius: 10px;
+}
+
+.add-image-icon {
+  margin-bottom: 10px;
+  color: #1677ff;
+  font-size: 44px;
+}
+
+.add-image-title {
+  margin-bottom: 8px;
+  color: #1f2937;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.cloudos-select {
+  width: 100%;
+  margin-bottom: 12px;
+  padding: 10px;
+  color: #e6edf7;
+  background: #102238;
+  border: 1px solid #385a7a;
+  border-radius: 6px;
+}
+
+@media (max-width: 900px) {
+  .cloudos-kiosk {
+    padding: 24px;
+  }
+
+  .cloudos-kiosk-header,
+  .cloudos-kiosk-grid {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .cloudos-side-panel {
+    width: auto;
+  }
+
+  .cloudos-panel-heading {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .cloudos-bottom-actions {
+    gap: 4px;
+  }
+}

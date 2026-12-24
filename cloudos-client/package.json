@@ -1,0 +1,45 @@
+{
+  "name": "cloudos-client",
+  "productName": "CloudOS",
+  "version": "0.1.0",
+  "description": "CloudOS local boot selector and maintenance client",
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "npm run preview:cloudos",
+    "preview:cloudos": "vite --config vite.preview.config.ts",
+    "build": "vue-tsc --noEmit && electron-vite build",
+    "test": "vitest run",
+    "typecheck": "vue-tsc --noEmit",
+    "pack": "electron-builder --dir"
+  },
+  "dependencies": {
+    "@ant-design/icons-vue": "^7.0.1",
+    "ant-design-vue": "^4.2.6",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
+    "@vue/test-utils": "^2.4.6",
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8",
+    "electron-vite": "^3.0.0",
+    "jsdom": "^25.0.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7",
+    "vitest": "^2.1.8",
+    "vue-tsc": "^2.2.0"
+  },
+  "build": {
+    "appId": "local.cloudos.client",
+    "productName": "CloudOS",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**"
+    ],
+    "win": {
+      "target": "nsis"
+    }
+  }
+}
