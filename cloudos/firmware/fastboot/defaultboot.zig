@@ -226,6 +226,8 @@ fn writeEnvBlock(root: *efi.protocol.File, name: [:0]const u16, block: *const [1
     defer file.close() catch {};
     try file.setPosition(0);
     try writeAll(file, block);
+    var extra: [1]u8 = undefined;
+    if (try file.read(&extra) != 0) return error.InvalidEnv;
     try file.flush();
 }
 
@@ -245,17 +247,19 @@ fn readEnvBlock(root: *efi.protocol.File, name: [:0]const u16, block: *[1024]u8)
     var done: usize = 0;
     while (done < block.len) {
         const amount = try file.read(block[done..]);
-        if (amount == 0) return false;
+        if (amount == 0) return error.InvalidEnv;
         done += amount;
     }
+    var extra: [1]u8 = undefined;
+    if (try file.read(&extra) != 0) return error.InvalidEnv;
     return true;
 }
 
-fn pendingLinuxBoot(root: *efi.protocol.File) bool {
+fn pendingLinuxBoot(root: *efi.protocol.File) !bool {
     var block: [1024]u8 = undefined;
     var value: [128]u8 = undefined;
     for ([_][:0]const u16{ debian_linux_env, cloudos_linux_env }) |name| {
-        const present = readEnvBlock(root, name, &block) catch false;
+        const present = try readEnvBlock(root, name, &block);
         if (!present) continue;
         if (bc.envRead(&block, "next_entry", &value)) |entry| {
             if (entry.len != 0) return true;
@@ -392,7 +396,12 @@ fn run() !void {
     };
     logRoot(root, "run: conf parse ok");
 
-    if (pendingLinuxBoot(root)) {
+    const pending = pendingLinuxBoot(root) catch |err| {
+        logRoot(root, "run: pending boot read failed");
+        logRoot(root, @errorName(err));
+        return failToCloudOS(root, prefix, "CloudOS：一次性启动选择器无法读取，正在进入 CloudOS", palette.danger);
+    };
+    if (pending) {
         logRoot(root, "run: pending linux boot");
         return failToCloudOS(root, prefix, "CloudOS：存在一次性启动请求，正在进入 CloudOS", palette.danger);
     }
