@@ -20,7 +20,7 @@ const countdownSeconds = computed(() => Math.max(1, Math.ceil((defaultBoot.value
         <h3>默认启动系统</h3>
         <p>重启后将由 UEFI 直接启动所选系统，无需进入 CloudOS 选单。启动前显示 {{ countdownSeconds }} 秒倒计时，按 HOME 可返回 CloudOS。</p>
       </div>
-      <a-button data-action="default-boot-refresh" :loading="defaultBootLoading" :disabled="!!defaultBootBusy" @click="loadDefaultBoot">
+      <a-button data-action="default-boot-refresh" :loading="defaultBootLoading" :disabled="locked || !!defaultBootBusy" @click="loadDefaultBoot">
         <template #icon><ReloadOutlined /></template>刷新
       </a-button>
     </div>

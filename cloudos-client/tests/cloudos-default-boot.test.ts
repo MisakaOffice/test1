@@ -1,8 +1,48 @@
-import { describe, expect, it } from "vitest";
-import { parseDefaultBootStatus } from "../src/features/systems/useDefaultBoot";
+import { flushPromises, mount } from "@vue/test-utils";
+import { computed, ref, shallowRef } from "vue";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import DefaultBootSettings from "../src/features/systems/DefaultBootSettings.vue";
+import { parseDefaultBootStatus, useDefaultBoot } from "../src/features/systems/useDefaultBoot";
+import type { DesktopModel } from "../src/features/systems/useDesktop";
+import type { DesktopProps, ImportedSystem } from "../src/features/systems/desktopTypes";
 
 const instanceId = "0123456789abcdef0123456789abcdef";
 const poolId = "fedcba9876543210fedcba9876543210";
+const capabilities = ["default-boot-status", "default-boot-set", "default-boot-clear"];
+const linuxItem: ImportedSystem = {
+  instanceId,
+  name: "Linux 11",
+  osType: "linux",
+  version: "V0",
+  defaultMode: "restore",
+  defaultSlot: "V0"
+};
+
+function makeDefaultBoot(imports = [linuxItem]) {
+  const props: DesktopProps = {
+    runtime: {} as DesktopProps["runtime"],
+    capabilities
+  };
+  const systemImports = shallowRef(imports);
+  const locked = ref(false);
+  const defaultBoot = useDefaultBoot({
+    props,
+    supports: (...operations: string[]) => operations.every(operation => capabilities.includes(operation)),
+    imports: systemImports,
+    locked: computed(() => locked.value)
+  });
+  return { defaultBoot, systemImports, locked };
+}
+
+function deferred<Result>() {
+  let resolve!: (result: Result) => void;
+  const promise = new Promise<Result>((complete) => { resolve = complete; });
+  return { promise, resolve };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("default boot status", () => {
   it("accepts a complete configured status", () => {
@@ -34,5 +74,66 @@ describe("default boot status", () => {
     { configured: true, kind: "linux", instanceId, slot: "v0", mode: "restore", timeoutMs: 50 }
   ])("rejects malformed configured status %#", status => {
     expect(() => parseDefaultBootStatus(status)).toThrow();
+  });
+
+  it("keeps a committed default boot change when an older status read resolves afterwards", async () => {
+    const staleStatus = deferred<{ ok: true; data: unknown }>();
+    const request = vi.fn(async (operation: string) => {
+      if (operation === "default-boot-status") return staleStatus.promise;
+      if (operation === "default-boot-set") {
+        return {
+          ok: true,
+          data: {
+            configured: true,
+            kind: "linux",
+            instanceId,
+            slot: "v0",
+            mode: "restore",
+            timeoutMs: 3000
+          }
+        };
+      }
+      throw new Error(operation);
+    });
+    vi.stubGlobal("cloudosMaintenance", { request });
+    const { defaultBoot } = makeDefaultBoot();
+
+    const loading = defaultBoot.loadDefaultBoot();
+    await flushPromises();
+    expect(request).toHaveBeenCalledWith("default-boot-status", {});
+    await defaultBoot.setDefaultBoot(defaultBoot.defaultBootCandidates.value[0]);
+    expect(defaultBoot.defaultBoot.value?.configured).toBe(true);
+
+    staleStatus.resolve({ ok: true, data: { configured: false } });
+    await loading;
+
+    expect(defaultBoot.defaultBoot.value).toMatchObject({ configured: true, instanceId });
+  });
+
+  it("disables refresh while the desktop is locked", () => {
+    const { defaultBoot, locked } = makeDefaultBoot();
+    defaultBoot.showDefaultBoot.value = true;
+    locked.value = true;
+    const model = {
+      ...defaultBoot,
+      locked,
+      supports: (...operations: string[]) => operations.every(operation => capabilities.includes(operation))
+    } as unknown as DesktopModel;
+
+    const wrapper = mount(DefaultBootSettings, { props: { model } });
+
+    expect(wrapper.get('[data-action="default-boot-refresh"]').attributes("disabled")).toBeDefined();
+  });
+
+  it("does not write default boot settings while the desktop is locked", async () => {
+    const request = vi.fn();
+    vi.stubGlobal("cloudosMaintenance", { request });
+    const { defaultBoot, locked } = makeDefaultBoot();
+    locked.value = true;
+
+    await defaultBoot.setDefaultBoot(defaultBoot.defaultBootCandidates.value[0]);
+
+    expect(request).not.toHaveBeenCalled();
+    expect(defaultBoot.defaultBootBusy.value).toBe("");
   });
 });

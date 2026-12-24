@@ -26,7 +26,7 @@ export type DefaultBootCandidate = {
   current: boolean;
 };
 
-type Context = Pick<ReturnType<typeof useDesktopState>, "props" | "supports"> &
+type Context = Pick<ReturnType<typeof useDesktopState>, "props" | "supports" | "locked"> &
   Pick<ReturnType<typeof useInventory>, "imports">;
 
 function isInstanceID(value: unknown): value is string {
@@ -68,13 +68,14 @@ export function parseDefaultBootStatus(value: unknown): DefaultBootStatus {
 }
 
 export function useDefaultBoot(context: Context) {
-  const { props, supports, imports } = context;
+  const { props, supports, locked, imports } = context;
   const showDefaultBoot = ref(false);
   const defaultBoot = shallowRef<DefaultBootStatus>();
   const defaultBootLoading = ref(false);
   const defaultBootBusy = ref("");
   const defaultBootError = ref("");
   const defaultBootNotice = ref("");
+  let statusEpoch = 0;
 
   const defaultBootCandidates = computed<DefaultBootCandidate[]>(() => imports.value.map(item => {
     const os = item.osType.toLowerCase();
@@ -93,15 +94,19 @@ export function useDefaultBoot(context: Context) {
   }));
 
   async function loadDefaultBoot(): Promise<void> {
-    if (!supports("default-boot-status")) return;
+    if (!supports("default-boot-status") || locked.value || defaultBootBusy.value) return;
+    const epoch = ++statusEpoch;
     defaultBootLoading.value = true;
     defaultBootError.value = "";
     try {
-      defaultBoot.value = parseDefaultBootStatus(await requestMaintenance("default-boot-status"));
+      const status = parseDefaultBootStatus(await requestMaintenance("default-boot-status"));
+      if (epoch !== statusEpoch) return;
+      defaultBoot.value = status;
     } catch (cause) {
+      if (epoch !== statusEpoch) return;
       defaultBootError.value = maintenanceError(cause);
     } finally {
-      defaultBootLoading.value = false;
+      if (epoch === statusEpoch) defaultBootLoading.value = false;
     }
   }
 
@@ -114,34 +119,46 @@ export function useDefaultBoot(context: Context) {
 
   function closeDefaultBoot(): void {
     if (defaultBootBusy.value || !showDefaultBoot.value) return;
+    statusEpoch++;
+    defaultBootLoading.value = false;
     showDefaultBoot.value = false;
   }
 
   async function setDefaultBoot(candidate: DefaultBootCandidate): Promise<void> {
-    if (!candidate.available || !candidate.kind || defaultBootBusy.value || !supports("default-boot-set")) return;
+    if (!candidate.available || !candidate.kind || locked.value || defaultBootBusy.value || !supports("default-boot-set")) return;
+    const epoch = ++statusEpoch;
     defaultBootBusy.value = candidate.item.instanceId;
+    defaultBootLoading.value = false;
     defaultBootError.value = defaultBootNotice.value = "";
     try {
-      defaultBoot.value = parseDefaultBootStatus(await requestMaintenance("default-boot-set", { instanceId: candidate.item.instanceId, kind: candidate.kind }));
+      const status = parseDefaultBootStatus(await requestMaintenance("default-boot-set", { instanceId: candidate.item.instanceId, kind: candidate.kind }));
+      if (epoch !== statusEpoch) return;
+      defaultBoot.value = status;
       defaultBootNotice.value = `已设为默认启动系统：${candidate.item.name}`;
     } catch (cause) {
+      if (epoch !== statusEpoch) return;
       defaultBootError.value = maintenanceError(cause);
     } finally {
-      defaultBootBusy.value = "";
+      if (epoch === statusEpoch) defaultBootBusy.value = "";
     }
   }
 
   async function clearDefaultBoot(): Promise<void> {
-    if (defaultBootBusy.value || !supports("default-boot-clear")) return;
+    if (locked.value || defaultBootBusy.value || !supports("default-boot-clear")) return;
+    const epoch = ++statusEpoch;
     defaultBootBusy.value = "clear";
+    defaultBootLoading.value = false;
     defaultBootError.value = defaultBootNotice.value = "";
     try {
-      defaultBoot.value = parseDefaultBootStatus(await requestMaintenance("default-boot-clear"));
+      const status = parseDefaultBootStatus(await requestMaintenance("default-boot-clear"));
+      if (epoch !== statusEpoch) return;
+      defaultBoot.value = status;
       defaultBootNotice.value = "已取消默认启动系统，重启后将进入 CloudOS 系统选单。";
     } catch (cause) {
+      if (epoch !== statusEpoch) return;
       defaultBootError.value = maintenanceError(cause);
     } finally {
-      defaultBootBusy.value = "";
+      if (epoch === statusEpoch) defaultBootBusy.value = "";
     }
   }
 
