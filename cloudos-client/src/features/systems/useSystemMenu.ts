@@ -3,6 +3,7 @@ import { actionLabels, systemMenu, type SystemAction, type SystemCardModel as Sy
 import { isCloudOSDesktopImageUpdates } from "../../contracts/simple-types";
 import { isRecord } from "../../contracts/maintenance";
 import { requestMaintenance } from "../../adapters/maintenance";
+import { requireAdminAuth } from "../auth/useAdminAuth";
 import { type DesktopResult, importKey, type PanelSection, windowsStartBlock } from "./desktopTypes";
 import type { useDesktopState } from "./useDesktopState";
 import type { useInventory } from "./useInventory";
@@ -116,9 +117,12 @@ export function useSystemMenu(context: Context, emit: (event: "selected", id: st
   }
   function openPanel(card: SystemCard, section: SystemAction): void {
     if (locked.value) return;
-    autoStartId.value = "";
-    rememberTrigger(card, "menu");
-    selectSystem(card.value, section);
+    requireAdminAuth(() => {
+      autoStartId.value = "";
+      rememberTrigger(card, "menu");
+      void readMenuState(card);
+      selectSystem(card.value, section);
+    });
   }
   function selectSystem(id: string, section?: PanelSection): void {
     if (locked.value) return;

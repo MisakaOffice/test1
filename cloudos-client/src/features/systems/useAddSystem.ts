@@ -3,6 +3,7 @@ import { CloudDownloadOutlined, UsbOutlined } from "@ant-design/icons-vue";
 import { deploymentHint } from "./desktopTypes";
 import type { useDesktopState } from "./useDesktopState";
 import type { useInventory } from "./useInventory";
+import { requireAdminAuth } from "../auth/useAdminAuth";
 
 type Context = Pick<ReturnType<typeof useDesktopState>,
     | "props" | "addNotice" | "systems" | "showLan" | "receiveNew" | "autoStartId" | "trigger" | "locked"
@@ -28,10 +29,13 @@ export function useAddSystem(context: Context) {
   const canContinueAdd = computed(() => !locked.value && sourceChoices.value.some(choice => choice.value === addSource.value && !choice.disabled));
   function chooseAddSource(event: MouseEvent): void {
     if (locked.value) return;
-    autoStartId.value = "";
-    trigger.value = event.currentTarget as HTMLElement;
-    addSource.value = "";
-    addStep.value = "source";
+    const sourceElement = event.currentTarget as HTMLElement;
+    requireAdminAuth(() => {
+      autoStartId.value = "";
+      trigger.value = sourceElement;
+      addSource.value = "";
+      addStep.value = "source";
+    });
   }
   function continueAdd(): void {
     if (addStep.value !== "source" || !canContinueAdd.value) return;

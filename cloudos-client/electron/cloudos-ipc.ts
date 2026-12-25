@@ -58,5 +58,10 @@ export const CLOUDOS_LAN_IPC_CHANNELS = {
   reference: "cloudos:desktop-lan-reference",
   discard: "cloudos:desktop-lan-discard"
 } as const;
+export const CLOUDOS_ADMIN_AUTH_CHANNELS = {
+  login: "cloudos:admin-login",
+  status: "cloudos:admin-status",
+  logout: "cloudos:admin-logout"
+} as const;
 export const CLOUDOS_DESKTOP_RESTORE_PROGRESS_CHANNEL = "cloudos:desktop-restore-progress";
 export type DesktopProgressCommand = "desktop-create" | "desktop-rollback" | "desktop-start";

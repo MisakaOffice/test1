@@ -8,6 +8,7 @@ import { registerCloudOSDesktopIpcHandlers } from "./cloudos-desktop-ipc";
 import { registerCloudOSPortableIpcHandlers } from "./cloudos-portable-ipc";
 import { registerCloudOSLanIpcHandlers } from "./cloudos-lan-ipc";
 import { maintenanceInput, maintenanceMutations, maintenanceRun } from "./cloudos-maintenance";
+import { maintenanceRequiresAdmin, type adminAuth as defaultAdminAuthType } from "./cloudos-admin-auth";
 
 type InvokeEvent = Electron.IpcMainInvokeEvent;
 type NativeAction = "nativePrepare" | "nativeStart" | "nativeReset" | "nativeSnapshot" | "nativePublish";
@@ -41,8 +42,11 @@ function describeSelection(request: CloudOSNativeSelection): string {
 export function registerCloudOSBootIpcHandlers(
   isTrustedRenderer: (event: InvokeEvent) => boolean,
   isTrustedDesktopRenderer: (event: InvokeEvent) => boolean,
-  documentGeneration: (event: InvokeEvent) => number | undefined
+  documentGeneration: (event: InvokeEvent) => number | undefined,
+  adminAuth?: Pick<typeof defaultAdminAuthType, "isAuthenticated">
 ) {
+  const isAdminAuthenticated = (event: InvokeEvent) => adminAuth?.isAuthenticated(event) ?? false;
+  const adminRequired = (): CloudOSOperationFailure => failure("admin-auth-required", "此操作需要先使用管理员密码登录。");
   const userSelections = new WeakMap<InvokeEvent["sender"], { frame: InvokeEvent["senderFrame"]; request: CloudOSNativeSelection }>();
   let writing = false;
   let scheduledBoot: { sender: InvokeEvent["sender"]; frame: InvokeEvent["senderFrame"]; expires: number; detail: string } | undefined;
@@ -103,12 +107,13 @@ export function registerCloudOSBootIpcHandlers(
     }
   }
 
-  const desktopAuthorization = { isTrustedRenderer: isTrustedDesktopRenderer, documentGeneration, untrusted, confirm, withoutPendingBoot };
+  const desktopAuthorization = { isTrustedRenderer: isTrustedDesktopRenderer, isAdminAuthenticated, documentGeneration, untrusted, adminRequired, confirm, withoutPendingBoot };
   const checkActiveTransfer = registerCloudOSPortableIpcHandlers(desktopAuthorization);
   ipcMain.handle("cloudos:maintenance", async (event, operation, args) => {
     if (!isTrustedDesktopRenderer(event)) return untrusted();
     const input = maintenanceInput(operation, args);
     if (typeof operation !== "string" || input === undefined) return failure("invalid-request", "维护请求无效。");
+    if (maintenanceRequiresAdmin(operation) && !isAdminAuthenticated(event)) return adminRequired();
     if (!maintenanceMutations.has(operation)) return maintenanceRun(operation, input);
     const frame = event.senderFrame;
     const generation = documentGeneration(event);
@@ -148,6 +153,7 @@ export function registerCloudOSBootIpcHandlers(
 
   function handleNativeAction(action: NativeAction): void {
     handle(channels[action], (event, args) => {
+      if (!isAdminAuthenticated(event)) return adminRequired();
       if (args.length !== 1) return invalidNativeRequest();
       const exporting = action === "nativeSnapshot" || action === "nativePublish";
       const exportRequest = exporting ? parseNativeExport(args[0]) : undefined;
@@ -193,6 +199,7 @@ export function registerCloudOSBootIpcHandlers(
   }
 
   handle(channels.nativeDataCreate, (event, args) => {
+    if (!isAdminAuthenticated(event)) return adminRequired();
     const [sizeGib] = args;
     if (args.length !== 1 || !isCloudOSNativeSizeGib(sizeGib)) return invalidNativeRequest();
     const previous = userSelections.get(event.sender);
@@ -216,6 +223,7 @@ export function registerCloudOSBootIpcHandlers(
 
   function handleLegacyAction(action: LegacyAction): void {
     handle(channels[action], (event, args) => {
+      if (!isAdminAuthenticated(event)) return adminRequired();
       if (args.length !== 1) return failure("invalid-request", "整盘操作参数无效。");
       const payload = args[0] as Record<string, unknown> | undefined;
       if (payload?.dryRun !== false) {
@@ -240,6 +248,7 @@ export function registerCloudOSBootIpcHandlers(
 
   handle(channels.reboot, (event, args) => {
     if (args.length !== 0) return failure("invalid-request", "重启操作不接受额外参数。");
+    if (!isAdminAuthenticated(event)) return adminRequired();
     return withWrite(async () => {
       const boot = scheduledBoot;
       const noBoot = () => failure("boot-next-not-armed", "没有有效的一次性启动确认，请重新安排启动。");

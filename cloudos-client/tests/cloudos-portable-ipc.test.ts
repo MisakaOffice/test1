@@ -64,6 +64,10 @@ function connectWindow(mode = "boot-selector", url = rendererUrl, subframe = fal
     if (!handler) throw new Error("Missing IPC handler");
     return handler({ ...event }, ...args);
   });
+  if (!subframe && url === rendererUrl) {
+    const loginHandler = vi.mocked(ipcMain.handle).mock.calls.find(([name]) => name === "cloudos:admin-login")?.[1];
+    void loginHandler?.({ ...event }, "OpenTCI@123");
+  }
   return contents;
 }
 
@@ -181,6 +185,8 @@ describe("CloudOS portable image IPC", () => {
     contents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
     contents.emit("did-navigate");
     await expect(bridge.desktopPortableImport(system, device.id, file.name, token)).resolves.toMatchObject({ ok: false });
+    const loginHandler = vi.mocked(ipcMain.handle).mock.calls.find(([name]) => name === "cloudos:admin-login")?.[1];
+    await loginHandler?.({ sender: contents, senderFrame: contents.mainFrame } as unknown as Electron.IpcMainInvokeEvent, "OpenTCI@123");
     execRuntimeFile.mockResolvedValueOnce(output("desktop-portable-preview", preview))
       .mockResolvedValueOnce(output("desktop-portable-list", { files: [file] }));
     await bridge.desktopPortablePreview(system, device.id, file.name);

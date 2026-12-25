@@ -55,6 +55,8 @@ function discardPreview(snapshot: CloudOSLanSnapshot) {
 
 export function registerCloudOSLanIpcHandlers(authorization: Omit<DesktopAuthorization, "markBootRequested">, platform = process.platform) {
   const { isTrustedRenderer, documentGeneration, untrusted, confirm, withoutPendingBoot } = authorization;
+  const isAdminAuthenticated = authorization.isAdminAuthenticated ?? (() => true);
+  const adminRequired = authorization.adminRequired ?? (() => ({ ok: false, errorCode: "admin-auth-required", message: "请先使用管理员密码登录。" }));
   let mutating = false;
   let active = false;
   let latestStateRead = 0;
@@ -62,6 +64,7 @@ export function registerCloudOSLanIpcHandlers(authorization: Omit<DesktopAuthori
     ipcMain.handle(CLOUDOS_LAN_IPC_CHANNELS[verb], async (event, ...args: unknown[]) => {
       if (!isTrustedRenderer(event)) return untrusted();
       if (args.length !== 1 || !validLanRequest(verb, args[0])) return invalid;
+      if (verb !== "status" && verb !== "interfaces" && !isAdminAuthenticated(event)) return adminRequired();
       if (platform !== "linux") return { ok: false, errorCode: "unsupported-runtime", message: "局域网同传仅可在 CloudOS 本机使用。" };
       const frame = event.senderFrame;
       const generation = documentGeneration(event);

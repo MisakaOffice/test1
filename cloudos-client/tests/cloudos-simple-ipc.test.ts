@@ -84,7 +84,13 @@ function connectWindow(url = rendererUrl) {
   activate();
   contents.emit("did-navigate");
   connect(contents);
+  loginHandlerFor(contents);
   return { contents, parent };
+}
+
+function loginHandlerFor(contents: ReturnType<typeof sender>) {
+  const loginHandler = vi.mocked(ipcMain.handle).mock.calls.find(([name]) => name === "cloudos:admin-login")?.[1];
+  return loginHandler?.({ sender: contents, senderFrame: contents.mainFrame } as unknown as Electron.IpcMainInvokeEvent, "OpenTCI@123");
 }
 
 function stdout(command: string, result: object) {
@@ -706,6 +712,7 @@ describe("CloudOS desktop IPC", () => {
     contents.emit("did-navigate");
     child.stderr.write(`${JSON.stringify(restoreProgress("apply"))}\n`);
     expect(contents.mainFrame.send).toHaveBeenCalledTimes(1);
+    loginHandlerFor(contents);
     await expect(bridge.desktopMode(systemId, "keep")).resolves.toMatchObject(busy);
     child.emit("close", null, "SIGTERM");
     await expect(request).resolves.toMatchObject({ ok: false, errorCode: "CLOUDOS_RUNTIME_FAILED" });
@@ -949,6 +956,7 @@ describe("CloudOS desktop IPC", () => {
     await expect(bridge.desktopStart(systemId)).resolves.toMatchObject(untrusted);
     expect(spawnRuntimeFile).not.toHaveBeenCalled();
     contents.emit("did-navigate");
+    loginHandlerFor(contents);
     await expect(bridge.desktopStart(systemId)).resolves.toMatchObject({ ok: true });
   });
 

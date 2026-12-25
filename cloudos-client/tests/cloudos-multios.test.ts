@@ -1,14 +1,16 @@
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SimpleDesktop from "../src/app/SimpleDesktop.vue";
 import type { MaintenanceReply } from "../src/contracts/maintenance";
 import { getCloudOSRuntime } from "../src/adapters/runtime";
 import type { CloudOSRuntimeApi } from "../src/contracts/types";
 import type { SystemAction } from "../src/features/systems/system-menu";
+import { resetAdminAuthState, setAdminAuthenticatedForTest } from "../src/features/auth/useAdminAuth";
 import { clickAction, closeSystemDialog, openSystemAction, openSystemMenu } from "./system-menu-helpers";
 
 enableAutoUnmount(afterEach);
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => setAdminAuthenticatedForTest(true));
+afterEach(() => { resetAdminAuthState(); vi.unstubAllGlobals(); });
 
 function makeEmptyRuntime(): CloudOSRuntimeApi {
   const base = getCloudOSRuntime();

@@ -1,11 +1,13 @@
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import SimpleDesktop from "../src/app/SimpleDesktop.vue";
 import { getCloudOSRuntime } from "../src/adapters/runtime";
 import { clickAction, closeSystemDialog, openSystemAction, openSystemMenu } from "./system-menu-helpers";
+import { resetAdminAuthState, setAdminAuthenticatedForTest } from "../src/features/auth/useAdminAuth";
 
 enableAutoUnmount(afterEach);
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => setAdminAuthenticatedForTest(true));
+afterEach(() => { resetAdminAuthState(); vi.unstubAllGlobals(); });
 
 const instanceId = "a".repeat(32);
 const linux = `linux-p3:${instanceId}`;

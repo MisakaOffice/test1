@@ -2,10 +2,11 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { OPEN_DEVELOPER_CHANNEL, isDeveloperURL } from "../../src/contracts/about";
-import { CLOUDOS_IPC_CHANNELS } from "../cloudos-ipc";
+import { CLOUDOS_ADMIN_AUTH_CHANNELS, CLOUDOS_IPC_CHANNELS } from "../cloudos-ipc";
 import type { CloudOSLayerRequest, CloudOSOperationFailure } from "../../src/contracts/types";
 import { cloudOSRuntime, invalidImportMediaRequest, invalidLayerRequest, runCloudOSLayerCommand } from "./cloudos-runtime";
 import { registerCloudOSBootIpcHandlers } from "./cloudos-boot-ipc";
+import { adminAuth } from "./cloudos-admin-auth";
 
 export { CLOUDOS_IPC_CHANNELS } from "../cloudos-ipc";
 export { isAllowedCloudOSCommand } from "./cloudos-runtime";
@@ -92,14 +93,28 @@ export function registerCloudOSIpcHandlers(): void {
   }
 
   const withoutPendingBoot = registerCloudOSBootIpcHandlers(
-    hasTrustedRenderer, hasTrustedRenderer, (event) => bootRenderers.get(event.sender)?.generation
+    hasTrustedRenderer, hasTrustedRenderer, (event) => bootRenderers.get(event.sender)?.generation, adminAuth
   );
   function write<Result>(event: Electron.IpcMainInvokeEvent, operation: () => Promise<Result>) {
     return withoutPendingBoot(async () => hasTrustedRenderer(event) ? operation() : untrustedRenderer());
   }
+  function requireAdmin(event: Electron.IpcMainInvokeEvent): CloudOSOperationFailure | undefined {
+    return adminAuth.isAuthenticated(event) ? undefined : { ok: false, errorCode: "admin-auth-required", message: "此操作需要先使用管理员密码登录。" };
+  }
+
+  handle(CLOUDOS_ADMIN_AUTH_CHANNELS.login, (event, ...args) => {
+    if (args.length !== 1) return { ok: false, authenticated: false, message: "管理员登录请求无效。" };
+    return adminAuth.login(event, args[0]);
+  });
+  handle(CLOUDOS_ADMIN_AUTH_CHANNELS.status, (_event, ...args) =>
+    args.length === 0 ? adminAuth.status(_event) : { ok: false, authenticated: false, message: "管理员状态请求无效。" });
+  handle(CLOUDOS_ADMIN_AUTH_CHANNELS.logout, (event, ...args) =>
+    args.length === 0 ? adminAuth.logout(event) : { ok: false, authenticated: false, message: "退出管理员请求无效。" });
 
   handle(CLOUDOS_IPC_CHANNELS.discover, () => cloudOSRuntime.discover());
   handle(CLOUDOS_IPC_CHANNELS.importSystem, async (event) => {
+    const denied = requireAdmin(event);
+    if (denied) return denied;
     const options: Electron.OpenDialogOptions = {
       properties: ["openFile"],
       filters: [{ name: "QCOW2 镜像", extensions: ["qcow2", "qcow"] }]
@@ -117,12 +132,14 @@ export function registerCloudOSIpcHandlers(): void {
   handle(CLOUDOS_IPC_CHANNELS.browseImportMedia, (_event, ...args) =>
     args.length === 2 ? cloudOSRuntime.browseImportMedia(args[0], args[1]) : invalidImportMediaRequest());
   handle(CLOUDOS_IPC_CHANNELS.importMediaImage, (event, ...args) =>
-    args.length === 2 ? write(event, () => cloudOSRuntime.importMediaImage(args[0], args[1])) : invalidImportMediaRequest());
+    args.length !== 2 ? invalidImportMediaRequest() : requireAdmin(event) ?? write(event, () => cloudOSRuntime.importMediaImage(args[0], args[1])));
   handle(CLOUDOS_IPC_CHANNELS.layerList, (_event, ...args) =>
     args.length === 1 ? runCloudOSLayerCommand("layer-list", args[0]) : invalidLayerRequest());
   for (const [channel, command] of [[CLOUDOS_IPC_CHANNELS.layerPrepare, "layer-prepare"],
     [CLOUDOS_IPC_CHANNELS.layerPublish, "layer-publish"], [CLOUDOS_IPC_CHANNELS.layerReset, "layer-reset"]] as const) {
     handle(channel, (event, ...args) => {
+      const denied = requireAdmin(event);
+      if (denied) return denied;
       const legacyArgs = command !== "layer-prepare" && args.length === 2 && typeof args[1] === "string" && args[1].length <= 1024;
       if (args.length !== 1 && !legacyArgs) return invalidLayerRequest();
       return write(event, () => runCloudOSLayerCommand(command, args[0], layerConfirmation(event, () => hasTrustedRenderer(event))));
@@ -138,7 +155,7 @@ export function registerCloudOSIpcHandlers(): void {
     await shell.openExternal(args[0]);
     return { ok: true };
   });
-  handle(CLOUDOS_IPC_CHANNELS.shutdown, (event) => write(event, () => cloudOSRuntime.shutdown()));
+  handle(CLOUDOS_IPC_CHANNELS.shutdown, (event) => requireAdmin(event) ?? write(event, () => cloudOSRuntime.shutdown()));
 }
 
 function createWindow(): void {

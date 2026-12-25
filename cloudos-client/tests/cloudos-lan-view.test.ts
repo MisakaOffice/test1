@@ -1,5 +1,5 @@
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Select } from "ant-design-vue";
 import LanTransferPanel from "../src/features/lan/LanTransferPanel.vue";
 import SimpleDesktop from "../src/app/SimpleDesktop.vue";
@@ -7,6 +7,7 @@ import { fixtureDiscovery } from "../src/preview/discovery";
 import { getCloudOSRuntime } from "../src/adapters/runtime";
 import type { CloudOSLanRuntimeApi, CloudOSLanSnapshot } from "../src/contracts/lan-types";
 import { openSystemAction } from "./system-menu-helpers";
+import { resetAdminAuthState, setAdminAuthenticatedForTest } from "../src/features/auth/useAdminAuth";
 
 const idle: CloudOSLanSnapshot = { role: "off", phase: "idle", revision: 0, completedBytes: 0, totalBytes: 0,
   interfaces: [{ name: "eth0", ip: "192.168.1.2" }], peers: [], offers: [] };
@@ -21,7 +22,9 @@ const reply = (result: CloudOSLanSnapshot) => ({ ok: true as const, result });
 const app = (desktopLan: CloudOSLanRuntimeApi["desktopLan"]) => mount(LanTransferPanel, { props: { runtime: { desktopLan } } });
 
 enableAutoUnmount(afterEach);
+beforeEach(() => setAdminAuthenticatedForTest(true));
 afterEach(() => {
+  resetAdminAuthState();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });

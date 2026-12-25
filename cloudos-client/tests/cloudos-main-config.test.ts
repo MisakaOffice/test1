@@ -63,6 +63,8 @@ function connectIpc(frameUrl = rendererUrl, mainFrame = true, register = true) {
     if (!handler) throw new Error(`No IPC handler for ${channel}`);
     return handler({ ...event }, ...args);
   });
+  const loginHandler = vi.mocked(ipcMain.handle).mock.calls.find(([name]) => name === "cloudos:admin-login")?.[1];
+  loginHandler?.({ ...event }, "OpenTCI@123");
   return parent;
 }
 

@@ -1,10 +1,12 @@
 import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CloudOSBootApp from "../src/app/CloudOSBootApp.vue";
 import { getCloudOSRuntime } from "../src/adapters/runtime";
+import { resetAdminAuthState, setAdminAuthenticatedForTest } from "../src/features/auth/useAdminAuth";
 
 enableAutoUnmount(afterEach);
-afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => setAdminAuthenticatedForTest(true));
+afterEach(() => { resetAdminAuthState(); vi.unstubAllGlobals(); });
 
 type Handler = (op: string, args: Record<string, unknown>) => Promise<{ ok: boolean; data?: unknown; message?: string }>;
 

@@ -1,11 +1,12 @@
 import { enableAutoUnmount, flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CloudOSBootApp from "../src/app/CloudOSBootApp.vue";
 import SimpleDesktop from "../src/app/SimpleDesktop.vue";
 import { getCloudOSRuntime } from "../src/adapters/runtime";
 import type { SystemAction } from "../src/features/systems/system-menu";
 import type { CloudOSRuntimeApi, CloudOSSystem } from "../src/contracts/types";
 import { clickAction, closeSystemDialog, openSystemAction, openSystemMenu } from "./system-menu-helpers";
+import { resetAdminAuthState, setAdminAuthenticatedForTest } from "../src/features/auth/useAdminAuth";
 
 type DesktopResult = Awaited<ReturnType<CloudOSRuntimeApi["desktopStatus"]>>;
 type DesktopStatus = Extract<DesktopResult, { ok: true }>;
@@ -74,7 +75,9 @@ function deferred<Result>() {
 }
 
 enableAutoUnmount(afterEach);
+beforeEach(() => setAdminAuthenticatedForTest(true));
 afterEach(() => {
+  resetAdminAuthState();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });

@@ -10,8 +10,10 @@ type InvokeEvent = Electron.IpcMainInvokeEvent;
 
 export interface DesktopAuthorization {
   isTrustedRenderer: (event: InvokeEvent) => boolean;
+  isAdminAuthenticated?: (event: InvokeEvent) => boolean;
   documentGeneration: (event: InvokeEvent) => number | undefined;
   untrusted: () => CloudOSOperationFailure;
+  adminRequired?: () => CloudOSOperationFailure;
   confirm: (event: InvokeEvent, title: string, detail: string) => Promise<CloudOSOperationFailure | undefined>;
   withoutPendingBoot: <Result>(operation: () => Promise<Result>) => Promise<Result | CloudOSOperationFailure>;
   markBootRequested: () => void;
@@ -23,6 +25,8 @@ const legacyDesktopUnavailable: CloudOSOperationFailure = {
 
 export function registerCloudOSDesktopIpcHandlers(authorization: DesktopAuthorization): void {
   const { isTrustedRenderer, documentGeneration, untrusted, confirm, withoutPendingBoot, markBootRequested } = authorization;
+  const isAdminAuthenticated = authorization.isAdminAuthenticated ?? (() => true);
+  const adminRequired = authorization.adminRequired ?? (() => ({ ok: false, errorCode: "admin-auth-required", message: "请先使用管理员密码登录。" }));
   for (const command of DESKTOP_COMMANDS) {
     ipcMain.handle(CLOUDOS_DESKTOP_IPC_CHANNELS[command], async (event, ...args: unknown[]) => {
       if (!isTrustedRenderer(event)) return untrusted();
@@ -35,6 +39,7 @@ export function registerCloudOSDesktopIpcHandlers(authorization: DesktopAuthoriz
       }
       if (process.platform !== "linux") return unsupportedDesktopRuntime;
       if (request.command === "desktop-status") return runCloudOSDesktopCommand(request);
+      if (!isAdminAuthenticated(event)) return adminRequired();
 
       const frame = event.senderFrame;
       const generation = documentGeneration(event);

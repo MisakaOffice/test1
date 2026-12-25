@@ -13,6 +13,7 @@ import IconChoices from "../../shared/IconChoices.vue";
 import SystemCardView from "./SystemCard.vue";
 import InstanceStartPanel from "../boot/InstanceStartPanel.vue";
 import DefaultBootSettings from "./DefaultBootSettings.vue";
+import { requireAdminAuth } from "../auth/useAdminAuth";
 import type { SystemAction, SystemCardModel } from "./system-menu";
 import type { DesktopModel } from "./useDesktop";
 
@@ -79,7 +80,6 @@ function startHighlighted() {
 function openActiveInfo() {
   const card = activeCard.value;
   if (!card || locked.value || !activeMenu.value.some(item => item.key === "info" && !item.disabled)) return;
-  void readMenuState(card);
   openPanel(card, "info");
 }
 
@@ -93,7 +93,6 @@ function chooseMore(key: SystemAction) {
   if (!card || locked.value) return;
   const item = activeMenu.value.find(entry => entry.key === key);
   if (!item || item.disabled) return;
-  void readMenuState(card);
   openPanel(card, key);
 }
 
@@ -108,8 +107,10 @@ function handleSelectorKey(event: KeyboardEvent) {
 
 function openPowerConfirm(action: "reboot" | "shutdown") {
   if (locked.value || powerBusy.value) return;
-  powerError.value = "";
-  powerAction.value = action;
+  requireAdminAuth(() => {
+    powerError.value = "";
+    powerAction.value = action;
+  });
 }
 
 async function confirmPower() {

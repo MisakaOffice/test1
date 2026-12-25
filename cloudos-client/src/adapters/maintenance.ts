@@ -5,6 +5,9 @@ declare global {
     cloudosMaintenance?: {
       request(op: MaintenanceOperation, args: Record<string, unknown>): Promise<MaintenanceReply>;
       openDeveloper?(url: string): Promise<unknown>;
+      loginAdmin?(password: string): Promise<{ ok: boolean; authenticated: boolean; message?: string }>;
+      logoutAdmin?(): Promise<{ ok: boolean; authenticated: boolean; message?: string }>;
+      adminStatus?(): Promise<{ ok: boolean; authenticated: boolean; message?: string }>;
     };
   }
 }

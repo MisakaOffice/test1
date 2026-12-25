@@ -15,6 +15,12 @@ import InstanceRestore from "../features/restore/InstanceRestore.vue";
 import DesktopSnapshots from "../features/restore/DesktopSnapshots.vue";
 import DesktopMode from "../features/restore/DesktopMode.vue";
 import DesktopImages from "../features/images/DesktopImages.vue";
+import { inject } from "vue";
+import { useAdminAuth } from "../features/auth/useAdminAuth";
+import AdminLoginDialog from "../features/auth/AdminLoginDialog.vue";
+
+const hasExternalAdminLoginHost = inject("cloudosAdminLoginHost", false);
+const adminAuth = useAdminAuth();
 
 const props = defineProps<DesktopProps>();
 const emit = defineEmits<{selected: [id: string]}>();
@@ -96,6 +102,7 @@ defineExpose({ checkDesktop });
         </template>
       </SystemActionDialog>
     </section>
+    <AdminLoginDialog v-if="!hasExternalAdminLoginHost && adminAuth.loginOpen.value" />
   </main>
   </a-config-provider>
 </template>

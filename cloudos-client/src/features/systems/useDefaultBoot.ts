@@ -1,6 +1,7 @@
 import { computed, ref, shallowRef } from "vue";
 import { isRecord } from "../../contracts/maintenance";
 import { maintenanceError, requestMaintenance } from "../../adapters/maintenance";
+import { requireAdminAuth } from "../auth/useAdminAuth";
 import { importKey, type ImportedSystem } from "./desktopTypes";
 import type { useDesktopState } from "./useDesktopState";
 import type { useInventory } from "./useInventory";
@@ -115,10 +116,12 @@ export function useDefaultBoot(context: Context) {
   }
 
   function openDefaultBoot(): void {
-    showDefaultBoot.value = true;
-    defaultBootNotice.value = "";
-    defaultBootError.value = "";
-    void loadDefaultBoot();
+    requireAdminAuth(() => {
+      showDefaultBoot.value = true;
+      defaultBootNotice.value = "";
+      defaultBootError.value = "";
+      void loadDefaultBoot();
+    });
   }
 
   function closeDefaultBoot(): void {

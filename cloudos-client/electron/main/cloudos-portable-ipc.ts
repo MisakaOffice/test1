@@ -26,6 +26,8 @@ function failure(errorCode: string, message: string): CloudOSOperationFailure {
 
 export function registerCloudOSPortableIpcHandlers(authorization: Authorization) {
   const { isTrustedRenderer, documentGeneration, untrusted, confirm, withoutPendingBoot } = authorization;
+  const isAdminAuthenticated = authorization.isAdminAuthenticated ?? (() => true);
+  const adminRequired = authorization.adminRequired ?? (() => ({ ok: false, errorCode: "admin-auth-required", message: "请先使用管理员密码登录。" }));
   const previews = new WeakMap<Electron.WebContents, PreviewSelection>();
   const previewRequired = failure("portable-preview-required", "请重新预览所选映像并确认安装影响。");
   let activeJob: { systemId: string; jobId: string } | undefined;
@@ -35,6 +37,7 @@ export function registerCloudOSPortableIpcHandlers(authorization: Authorization)
       if (!isTrustedRenderer(event)) return untrusted();
       const request = parsePortableRequest(command, args);
       if (!request) return invalidPortableRequest;
+      if (!isAdminAuthenticated(event)) return adminRequired();
       if (process.platform !== "linux") return unsupportedDesktopRuntime;
       const frame = event.senderFrame;
       const generation = documentGeneration(event);

@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { OPEN_DEVELOPER_CHANNEL } from "../../src/contracts/about";
-import { CLOUDOS_LAN_IPC_CHANNELS } from "../cloudos-ipc";
+import { CLOUDOS_ADMIN_AUTH_CHANNELS, CLOUDOS_LAN_IPC_CHANNELS } from "../cloudos-ipc";
 import type { CloudOSLanRuntimeApi } from "../../src/contracts/lan-types";
 import {
   CLOUDOS_DESKTOP_IPC_CHANNELS, CLOUDOS_DESKTOP_RESTORE_PROGRESS_CHANNEL, CLOUDOS_DESKTOP_SNAPSHOT_PROGRESS_CHANNEL, CLOUDOS_IPC_CHANNELS, CLOUDOS_PORTABLE_IPC_CHANNELS,
@@ -162,6 +162,9 @@ if (modes.length === 1 && modes[0] === "--cloudos-ui-mode=boot-selector") {
   contextBridge.exposeInMainWorld("cloudos", cloudOS);
   contextBridge.exposeInMainWorld("cloudosMaintenance", {
     request: (operation: string, args: unknown = {}) => ipcRenderer.invoke("cloudos:maintenance", operation, args),
-    openDeveloper: (url: string) => ipcRenderer.invoke(OPEN_DEVELOPER_CHANNEL, url)
+    openDeveloper: (url: string) => ipcRenderer.invoke(OPEN_DEVELOPER_CHANNEL, url),
+    loginAdmin: (password: string) => ipcRenderer.invoke(CLOUDOS_ADMIN_AUTH_CHANNELS.login, password),
+    logoutAdmin: () => ipcRenderer.invoke(CLOUDOS_ADMIN_AUTH_CHANNELS.logout),
+    adminStatus: () => ipcRenderer.invoke(CLOUDOS_ADMIN_AUTH_CHANNELS.status)
   });
 }

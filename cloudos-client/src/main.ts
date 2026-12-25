@@ -10,7 +10,18 @@ if (import.meta.env.DEV && !window.cloudos && !window.cloudosMaintenance &&
   const { getCloudOSRuntime } = await import("./adapters/runtime");
   const { runtime, request } = createPreview(getCloudOSRuntime(), window.location.search);
   window.cloudos = runtime;
-  window.cloudosMaintenance = { request };
+  let previewAdminAuthed = false;
+  window.cloudosMaintenance = {
+    request,
+    loginAdmin: async (password: string) => {
+      previewAdminAuthed = password === "OpenTCI@123";
+      return previewAdminAuthed
+        ? { ok: true, authenticated: true }
+        : { ok: false, authenticated: false, message: "管理员密码错误，请重新输入。" };
+    },
+    logoutAdmin: async () => { previewAdminAuthed = false; return { ok: true, authenticated: false }; },
+    adminStatus: async () => ({ ok: true, authenticated: previewAdminAuthed })
+  };
 }
 
 if (window.cloudos?.uiMode === "boot-selector" && typeof window.cloudos.discover === "function" &&

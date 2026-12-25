@@ -11,6 +11,13 @@ import CacheRepairNotice from "../features/boot/CacheRepairNotice.vue";
 import StorageCapacityPanel from "../features/storage/StorageCapacityPanel.vue";
 import AboutDialog from "../features/about/AboutDialog.vue";
 import { getCloudOSRuntime } from "../adapters/runtime";
+import { provide } from "vue";
+import { requireAdminAuth, useAdminAuth } from "../features/auth/useAdminAuth";
+import AdminLoginDialog from "../features/auth/AdminLoginDialog.vue";
+
+const adminAuth = useAdminAuth();
+const adminLoginOpen = adminAuth.loginOpen;
+provide("cloudosAdminLoginHost", true);
 
 const runtime = getCloudOSRuntime();
 const status = shallowRef<MaintenanceStatus>();
@@ -37,6 +44,9 @@ async function refresh(): Promise<void> {
 }
 
 const showStorage = ref(false);
+function openStorageManagement(): void {
+  requireAdminAuth(() => { showStorage.value = true; });
+}
 const selectedStartupId = ref("");
 onMounted(refresh);
 </script>
@@ -44,10 +54,11 @@ onMounted(refresh);
 <template>
   <a-config-provider :auto-insert-space-in-button="false" :theme="{ token: { colorBgLayout: '#f5f7fa', borderRadius: 8 } }">
   <a-space class="maintenance-toolbar">
-    <a-button v-if="status?.environment === 'installed' && status.capabilities.includes('storage-preview')" class="maintenance-storage-link" @click="showStorage = true"><template #icon><DatabaseOutlined /></template>存储管理</a-button>
+    <a-button v-if="status?.environment === 'installed' && status.capabilities.includes('storage-preview')" class="maintenance-storage-link" @click="openStorageManagement"><template #icon><DatabaseOutlined /></template>存储管理</a-button>
     <a-button class="about-entry-link" @click="showAbout = true"><template #icon><InfoCircleOutlined /></template>关于</a-button>
   </a-space>
   <AboutDialog v-if="showAbout" open @update:open="showAbout = $event" />
+  <AdminLoginDialog v-if="adminLoginOpen" />
   <template v-if="status?.environment === 'installed'">
     <StorageCapacityPanel v-if="showStorage" @close="showStorage = false" />
     <main v-else-if="status.capabilities.includes('pool-cache-repair')" class="maintenance-screen">
