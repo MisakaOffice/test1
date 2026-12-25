@@ -10,9 +10,9 @@ const LoadFile2 = extern struct {
         .time_low = 0x4006c0c1,
         .time_mid = 0xfcb3,
         .time_high_and_version = 0x403e,
-        .clock_seq_high_and_reserved = 0x96,
-        .clock_seq_low = 0xd2,
-        .node = .{ 0x00, 0x5d, 0x84, 0x97, 0x3d, 0xbf },
+        .clock_seq_high_and_reserved = 0x99,
+        .clock_seq_low = 0x6d,
+        .node = .{ 0x4a, 0x6c, 0x87, 0x24, 0xe0, 0x6d },
     };
 };
 
@@ -104,4 +104,14 @@ pub fn boot(root: *efi.protocol.File, prefix: []const u8, config: *const bc.Conf
         return err;
     };
     return error.KernelReturned;
+}
+
+test "LoadFile2 protocol GUID matches the UEFI specification" {
+    const guid = LoadFile2.guid;
+    try std.testing.expectEqual(@as(u32, 0x4006c0c1), guid.time_low);
+    try std.testing.expectEqual(@as(u16, 0xfcb3), guid.time_mid);
+    try std.testing.expectEqual(@as(u16, 0x403e), guid.time_high_and_version);
+    try std.testing.expectEqual(@as(u8, 0x99), guid.clock_seq_high_and_reserved);
+    try std.testing.expectEqual(@as(u8, 0x6d), guid.clock_seq_low);
+    try std.testing.expectEqualSlices(u8, &.{ 0x4a, 0x6c, 0x87, 0x24, 0xe0, 0x6d }, &guid.node);
 }
