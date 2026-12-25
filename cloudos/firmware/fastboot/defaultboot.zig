@@ -40,20 +40,6 @@ const debian_shim = "\\EFI\\debian\\shimx64.efi";
 const cloudos_shim = "\\EFI\\CloudOS\\shimx64.efi";
 const home_scan_code: u16 = 0x05;
 
-fn espPrefix(path: *const efi.protocol.DevicePath) ![]const u8 {
-    const bytes: [*]const u8 = @ptrCast(path);
-    var pos: usize = 0;
-    while (pos + 4 <= 4096) {
-        const node = bytes + pos;
-        const length = std.mem.readInt(u16, node[2..4], .little);
-        if (length < 4 or pos + length > 4092) break;
-        if (node[0] == 0x7f) return bytes[0..pos];
-        if (node[0] == 4 and node[1] == 4) return bytes[0..pos];
-        pos += length;
-    }
-    return error.WrongESP;
-}
-
 fn show(text: []const u8) void {
     var buffer: [256:0]u16 = undefined;
     const count = std.unicode.utf8ToUtf16Le(&buffer, text) catch return;
@@ -188,16 +174,22 @@ fn fileExists(root: *efi.protocol.File, name: [:0]const u16) bool {
 fn findEsp() !Esp {
     const boot = efi.system_table.boot_services.?;
     const loaded = try boot.handleProtocol(efi.protocol.LoadedImage, efi.handle) orelse return error.NoImage;
-    const device = loaded.device_handle orelse return error.NoDevice;
-    const path = try boot.handleProtocol(efi.protocol.DevicePath, device) orelse return error.NoPath;
-    const prefix = try espPrefix(path);
-    const fs = try boot.handleProtocol(efi.protocol.SimpleFileSystem, device) orelse return error.NoFs;
-    const root = try fs.openVolume();
-    if (!fileExists(root, conf_path) and !fileExists(root, wide("\\EFI\\CloudOS\\defaultboot.efi"))) {
-        root.close() catch {};
-        return error.NoEsp;
+    const prefix = try io.espPrefix(loaded.file_path);
+    const handles = try boot.locateHandleBuffer(.{ .by_protocol = &efi.protocol.SimpleFileSystem.guid }) orelse return error.NoEsp;
+    defer boot.freePool(@ptrCast(handles.ptr)) catch {};
+    for (handles) |handle| {
+        const path = try boot.handleProtocol(efi.protocol.DevicePath, handle) orelse continue;
+        const candidate = io.espPrefix(path) catch continue;
+        if (!std.mem.eql(u8, candidate, prefix)) continue;
+        const fs = try boot.handleProtocol(efi.protocol.SimpleFileSystem, handle) orelse continue;
+        const root = fs.openVolume() catch continue;
+        if (!fileExists(root, conf_path) and !fileExists(root, wide("\\EFI\\CloudOS\\defaultboot.efi"))) {
+            root.close() catch {};
+            continue;
+        }
+        return .{ .root = root, .prefix = prefix };
     }
-    return .{ .root = root, .prefix = prefix };
+    return error.NoEsp;
 }
 
 fn logLine(text: []const u8) void {

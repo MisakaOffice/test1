@@ -30,3 +30,27 @@ test "only one exact prepared ticket can authorize this ESP" {
         try std.testing.expect(!probe.valid(&raw, &ticket, esp));
     }
 }
+
+test "volume prefix matches a filesystem handle and its loaded file path" {
+    const volume = [_]u8{
+        1, 0, 6,  0, 0, 0,
+        4, 1, 42, 0,
+    } ++ ([_]u8{0xaa} ** 38) ++ [_]u8{ 0x7f, 0xff, 4, 0 };
+    var file: [60]u8 = undefined;
+    @memcpy(file[0 .. volume.len - 4], volume[0 .. volume.len - 4]);
+    @memcpy(file[volume.len - 4 ..], &[_]u8{
+        4,    4,    8, 0, 88, 0, 0, 0,
+        0x7f, 0xff, 4, 0,
+    });
+    const volume_prefix = try probe.espPrefix(@ptrCast(&volume));
+    const file_prefix = try probe.espPrefix(@ptrCast(&file));
+    try std.testing.expectEqualSlices(u8, volume[0 .. volume.len - 4], volume_prefix);
+    try std.testing.expectEqualSlices(u8, volume_prefix, file_prefix);
+}
+
+test "device path prefix rejects missing or truncated volume nodes" {
+    const end_only = [_]u8{ 0x7f, 0xff, 4, 0 };
+    try std.testing.expectError(error.WrongESP, probe.espPrefix(@ptrCast(&end_only)));
+    const truncated = [_]u8{ 1, 0, 8, 0, 0, 0, 0x7f, 0xff, 4, 0 };
+    try std.testing.expectError(error.WrongESP, probe.espPrefix(@ptrCast(&truncated)));
+}

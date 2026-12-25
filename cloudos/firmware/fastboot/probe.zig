@@ -73,6 +73,22 @@ fn consume(expected: Ticket, next: u8) !void {
 
 const Partition = struct { guid: [16]u8, prefix: []const u8 };
 
+pub fn espPrefix(path: *const efi.protocol.DevicePath) ![]const u8 {
+    const bytes: [*]const u8 = @ptrCast(path);
+    var pos: usize = 0;
+    while (pos + 4 <= 4096) {
+        const node = bytes + pos;
+        const length = std.mem.readInt(u16, node[2..4], .little);
+        if (length < 4 or pos + length > 4096) return error.WrongESP;
+        if (node[0] == 0x7f or node[0] == 4 and node[1] == 4) {
+            if (pos == 0) return error.WrongESP;
+            return bytes[0..pos];
+        }
+        pos += length;
+    }
+    return error.WrongESP;
+}
+
 pub fn partition(path: *const efi.protocol.DevicePath) !Partition {
     const bytes: [*]const u8 = @ptrCast(path);
     var pos: usize = 0;
