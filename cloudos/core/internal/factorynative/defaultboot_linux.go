@@ -314,9 +314,10 @@ func stageLinuxEFIBoot(espRoot, p3Root *os.Root, instanceID, slot, mode string) 
 	if err := espRoot.MkdirAll(destDir, 0700); err != nil {
 		return err
 	}
+	sourceDir := instanceID + "/" + slot
 	for _, pair := range [][2]string{
-		{"cloudos-linux/" + instanceID + "/" + slot + "/kernel", destDir + "/kernel"},
-		{"cloudos-linux/" + instanceID + "/" + slot + "/initrd", destDir + "/initrd"},
+		{sourceDir + "/kernel", destDir + "/kernel"},
+		{sourceDir + "/initrd", destDir + "/initrd"},
 	} {
 		if err := copyPoolFileToESP(p3Root, pair[0], espRoot, pair[1]); err != nil {
 			return err
