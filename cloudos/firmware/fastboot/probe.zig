@@ -89,6 +89,18 @@ pub fn espPrefix(path: *const efi.protocol.DevicePath) ![]const u8 {
     return error.WrongESP;
 }
 
+pub fn selectEsp(prefixes: []const []const u8, loaded: ?[]const u8) ?usize {
+    if (prefixes.len == 1) return 0;
+    const target = loaded orelse return null;
+    var match: ?usize = null;
+    for (prefixes, 0..) |prefix, index| {
+        if (!equal(u8, prefix, target)) continue;
+        if (match != null) return null;
+        match = index;
+    }
+    return match;
+}
+
 pub fn partition(path: *const efi.protocol.DevicePath) !Partition {
     const bytes: [*]const u8 = @ptrCast(path);
     var pos: usize = 0;

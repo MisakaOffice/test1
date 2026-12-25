@@ -34,6 +34,7 @@ const Frame = struct {
 const conf_path = wide("\\EFI\\CloudOS\\defaultboot.conf");
 const env_path = wide("\\EFI\\CloudOS\\defaultboot.env");
 const log_path = wide("\\EFI\\CloudOS\\defaultboot.log");
+const selector_path = wide("\\EFI\\CloudOS\\defaultboot.efi");
 const debian_linux_env = wide("\\EFI\\debian\\cloudos-linux.env");
 const cloudos_linux_env = wide("\\EFI\\CloudOS\\cloudos-linux.env");
 const debian_shim = "\\EFI\\debian\\shimx64.efi";
@@ -174,22 +175,44 @@ fn fileExists(root: *efi.protocol.File, name: [:0]const u16) bool {
 fn findEsp() !Esp {
     const boot = efi.system_table.boot_services.?;
     const loaded = try boot.handleProtocol(efi.protocol.LoadedImage, efi.handle) orelse return error.NoImage;
-    const prefix = try io.espPrefix(loaded.file_path);
     const handles = try boot.locateHandleBuffer(.{ .by_protocol = &efi.protocol.SimpleFileSystem.guid }) orelse return error.NoEsp;
     defer boot.freePool(@ptrCast(handles.ptr)) catch {};
+    const Candidate = struct { root: *efi.protocol.File, prefix: []const u8 };
+    var candidates: [8]Candidate = undefined;
+    var count: usize = 0;
+    var overflow = false;
     for (handles) |handle| {
         const path = try boot.handleProtocol(efi.protocol.DevicePath, handle) orelse continue;
         const candidate = io.espPrefix(path) catch continue;
-        if (!std.mem.eql(u8, candidate, prefix)) continue;
         const fs = try boot.handleProtocol(efi.protocol.SimpleFileSystem, handle) orelse continue;
         const root = fs.openVolume() catch continue;
-        if (!fileExists(root, conf_path) and !fileExists(root, wide("\\EFI\\CloudOS\\defaultboot.efi"))) {
+        if (!fileExists(root, selector_path)) {
             root.close() catch {};
             continue;
         }
-        return .{ .root = root, .prefix = prefix };
+        if (count == candidates.len) {
+            overflow = true;
+            root.close() catch {};
+            continue;
+        }
+        candidates[count] = .{ .root = root, .prefix = candidate };
+        count += 1;
     }
-    return error.NoEsp;
+    if (overflow or count == 0) {
+        for (candidates[0..count]) |candidate| candidate.root.close() catch {};
+        return error.NoEsp;
+    }
+    var prefixes: [8][]const u8 = undefined;
+    for (candidates[0..count], 0..) |candidate, index| prefixes[index] = candidate.prefix;
+    const loaded_prefix: ?[]const u8 = io.espPrefix(loaded.file_path) catch null;
+    const selected = io.selectEsp(prefixes[0..count], loaded_prefix) orelse {
+        for (candidates[0..count]) |candidate| candidate.root.close() catch {};
+        return error.NoEsp;
+    };
+    for (candidates[0..count], 0..) |candidate, index| {
+        if (index != selected) candidate.root.close() catch {};
+    }
+    return .{ .root = candidates[selected].root, .prefix = candidates[selected].prefix };
 }
 
 fn logLine(text: []const u8) void {

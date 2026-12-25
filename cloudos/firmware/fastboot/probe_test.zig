@@ -54,3 +54,13 @@ test "device path prefix rejects missing or truncated volume nodes" {
     const truncated = [_]u8{ 1, 0, 8, 0, 0, 0, 0x7f, 0xff, 4, 0 };
     try std.testing.expectError(error.WrongESP, probe.espPrefix(@ptrCast(&truncated)));
 }
+
+test "ESP selection requires a unique candidate or loaded path match" {
+    const first = [_]u8{ 1, 2, 3 };
+    const second = [_]u8{ 4, 5, 6 };
+    try std.testing.expectEqual(@as(?usize, 0), probe.selectEsp(&.{&first}, null));
+    try std.testing.expectEqual(@as(?usize, null), probe.selectEsp(&.{}, null));
+    try std.testing.expectEqual(@as(?usize, null), probe.selectEsp(&.{ &first, &second }, null));
+    try std.testing.expectEqual(@as(?usize, 1), probe.selectEsp(&.{ &first, &second }, &second));
+    try std.testing.expectEqual(@as(?usize, null), probe.selectEsp(&.{ &first, &second }, &.{ 7, 8, 9 }));
+}
