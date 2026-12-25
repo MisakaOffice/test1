@@ -395,10 +395,7 @@ func SetDefaultBoot(ctx context.Context, instanceID, kind string) (DefaultBootSt
 				return errors.New("所选还原点尚未发布")
 			}
 			var poolID string
-			if err := catalog.WithBootFiles(instanceID, func(pool string, instance systemcatalog.Instance, files map[systemcatalog.Role]*os.File) error {
-				if _, err := verify(pool, instance, files); err != nil {
-					return err
-				}
+			if err := withWindowsBootFiles(ctx, catalog, instanceID, verify, func(pool string, _ systemcatalog.Instance, _ map[systemcatalog.Role]*os.File) error {
 				poolID = pool
 				return nil
 			}); err != nil {
