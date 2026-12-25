@@ -61,5 +61,7 @@
 .maintenance-details dd { margin: 0; overflow-wrap: anywhere; }
 .maintenance-warning { padding: 12px; border-radius: 8px; border: 1px solid #ffe58f; background: #fffbe6; }
 .maintenance-option { display: flex; align-items: baseline; gap: 8px; }
-.maintenance-toolbar { position: fixed; top: 14px; right: 20px; z-index: 2; }
-.maintenance-storage-link { background: #fff; }
+.maintenance-toolbar { position: fixed; bottom: 20px; right: 24px; z-index: 20; }
+.maintenance-storage-link { background: rgba(255, 255, 255, 0.88); border-color: rgba(148, 178, 219, 0.4); border-radius: 999px; }
+.about-entry-link { background: rgba(255, 255, 255, 0.88); border-color: rgba(148, 178, 219, 0.4); border-radius: 999px; }
+.maintenance-screen + .about-entry-link { background: #fff; }

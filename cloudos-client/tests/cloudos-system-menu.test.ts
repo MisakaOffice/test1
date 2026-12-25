@@ -42,10 +42,10 @@ const linux: SystemCardModel = {
   value: "linux-p3:shared", name: "办公", osType: "Linux", version: "V1 r3", imported: true, source: "linux-p3"
 };
 
-function mountCard(card = linux, items = systemMenu({ info: true })) {
+function mountCard(card = linux, items = systemMenu({ info: true }), selected = false) {
   return mount(SystemCard, {
     attachTo: document.body,
-    props: { card, items, locked: false, canStart: true, loading: false }
+    props: { card, items, locked: false, canStart: true, loading: false, selected }
   });
 }
 
@@ -99,6 +99,18 @@ describe("SystemCard", () => {
     expect(wrapper.emitted("start")).toEqual([[]]);
     expect(wrapper.emitted("menuOpen")).toBeUndefined();
     expect(wrapper.emitted("action")).toBeUndefined();
+  });
+
+  it("emits select when the card body is clicked without starting or opening its menu", async () => {
+    const wrapper = mountCard(linux, systemMenu({ info: true }), true);
+    expect(wrapper.get("[data-system-card]").classes()).toContain("is-selected");
+    expect(wrapper.find(".system-selected-check").exists()).toBe(true);
+    await wrapper.get(".system-name").trigger("click");
+    expect(wrapper.emitted("select")).toEqual([[]]);
+    expect(wrapper.emitted("start")).toBeUndefined();
+    expect(wrapper.emitted("menuOpen")).toBeUndefined();
+    await wrapper.get("[data-system-menu]").trigger("click");
+    expect(wrapper.emitted("select")).toEqual([[]]);
   });
 
   it("shows a disabled start reason and can receive capabilities after opening an empty menu", async () => {

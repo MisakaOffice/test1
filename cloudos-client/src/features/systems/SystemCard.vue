@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useId, watch } from "vue";
 import {
-  CloudSyncOutlined, ClusterOutlined, DatabaseOutlined, DeleteOutlined, DeploymentUnitOutlined,
+  CheckCircleFilled, CloudSyncOutlined, ClusterOutlined, DatabaseOutlined, DeleteOutlined, DeploymentUnitOutlined,
   DesktopOutlined, EditOutlined, ExportOutlined, HddOutlined, HistoryOutlined, ImportOutlined, InfoCircleOutlined,
   MergeCellsOutlined, PoweroffOutlined, RollbackOutlined, SyncOutlined, WindowsOutlined
 } from "@ant-design/icons-vue";
@@ -19,8 +19,9 @@ const props = defineProps<{
   canStart: boolean;
   loading: boolean;
   startReason?: string;
+  selected?: boolean;
 }>();
-const emit = defineEmits<{ start: []; warm: []; action: [key: SystemAction]; menuOpen: [] }>();
+const emit = defineEmits<{ start: []; warm: []; select: []; action: [key: SystemAction]; menuOpen: [] }>();
 
 const osType = computed(() => props.card.osType.toLowerCase());
 const osTypes = {
@@ -135,7 +136,7 @@ function handleKey(event: KeyboardEvent) {
 </script>
 
 <template>
-  <a-card class="system-card" :data-system-card="card.value">
+  <a-card class="system-card" :class="{ 'is-selected': selected }" :data-system-card="card.value">
     <a-dropdown :trigger="['click']" :disabled="locked" :open="open" placement="bottomRight" destroy-popup-on-hide @open-change="changeOpen">
       <button
         ref="edit" type="button" class="system-edit-badge" :data-system-menu="card.value" :disabled="locked"
@@ -161,10 +162,17 @@ function handleKey(event: KeyboardEvent) {
         </a-menu>
       </template>
     </a-dropdown>
-    <div class="system-card-body">
+    <span v-if="selected" class="system-selected-check" aria-hidden="true"><CheckCircleFilled /></span>
+    <div class="system-card-body" @click="emit('select')">
       <span class="system-icon" :class="`system-icon-${osType}`" :style="linuxIcon && { color: linuxIcon.color }">
         <svg v-if="linuxIcon" viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" role="img" :aria-label="linuxIcon.label">
           <path :d="linuxIcon.path" />
+        </svg>
+        <svg v-else-if="osType === 'windows'" class="anticon-windows" viewBox="0 0 48 48" width="1em" height="1em" fill="currentColor" role="img" aria-label="Windows">
+          <rect x="2" y="2" width="20.5" height="20.5" rx="2" />
+          <rect x="25.5" y="2" width="20.5" height="20.5" rx="2" />
+          <rect x="2" y="25.5" width="20.5" height="20.5" rx="2" />
+          <rect x="25.5" y="25.5" width="20.5" height="20.5" rx="2" />
         </svg>
         <component v-else :is="appearance.icon" />
       </span>
@@ -188,54 +196,96 @@ function handleKey(event: KeyboardEvent) {
 
 <style scoped>
 .system-card { position: relative; height: 100%; border-radius: 16px; }
-.system-card :deep(.ant-card-body) { padding: 1.75rem 1.5rem 1.5rem; }
-.system-card-body { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 0.625rem; text-align: center; }
+.system-card.ant-card {
+  overflow: hidden;
+  border: 1.5px solid rgba(148, 178, 219, 0.28);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 8px 24px rgba(46, 103, 184, 0.05);
+  backdrop-filter: blur(8px);
+  transition: border-color 0.2s, box-shadow 0.2s, transform 0.2s;
+}
+.system-card.ant-card:hover { border-color: rgba(29, 140, 248, 0.55); box-shadow: 0 10px 28px rgba(29, 140, 248, 0.12); }
+.system-card.ant-card.is-selected {
+  border-color: #1d8cf8;
+  background: #fff;
+  box-shadow: 0 10px 28px rgba(29, 140, 248, 0.16), inset 0 0 0 0.5px rgba(29, 140, 248, 0.2);
+}
+.system-card :deep(.ant-card-body) { position: relative; z-index: 1; padding: 2.1rem 1.5rem 1.35rem; }
+.system-card-body { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 0.7rem; text-align: center; cursor: pointer; }
+.system-selected-check {
+  position: absolute;
+  top: 0.85rem;
+  right: 0.85rem;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  font-size: 1.65rem;
+  color: #1d8cf8;
+  background: #fff;
+  border-radius: 50%;
+  line-height: 1;
+}
 .system-edit-badge {
   position: absolute;
-  top: 0.75rem;
-  right: 0.75rem;
+  top: 0.85rem;
+  left: 0.85rem;
+  z-index: 2;
   display: grid;
   place-items: center;
   width: 2rem;
   height: 2rem;
   padding: 0;
-  border: 1px solid #d9d9d9;
+  border: 1px solid #e3ebf5;
   border-radius: 999px;
-  color: var(--muted);
-  background: #fff;
+  color: #7b8ba1;
+  background: rgba(255, 255, 255, 0.9);
   font-size: 0.9rem;
   cursor: pointer;
   transition: color 0.2s, border-color 0.2s, background 0.2s;
 }
-.system-edit-badge:not(:disabled):hover { color: var(--accent); border-color: var(--accent); background: #e6f4ff; }
+.system-edit-badge:not(:disabled):hover { color: #1d8cf8; border-color: #1d8cf8; background: #e6f4ff; }
 .system-edit-badge:disabled { cursor: not-allowed; opacity: 0.5; }
-.system-edit-badge:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.system-edit-badge:focus-visible { outline: 2px solid #1d8cf8; outline-offset: 2px; }
 .system-icon {
   display: grid;
   place-items: center;
-  width: 5rem;
-  height: 5rem;
-  border-radius: 20px;
-  font-size: 2.5rem;
-  color: var(--accent);
-  background: #e6f4ff;
+  width: 4.75rem;
+  height: 4.75rem;
+  border-radius: 18px;
+  font-size: 3.2rem;
+  color: #1d8cf8;
+  background: transparent;
 }
-.system-icon-linux { background: #f5f5f5; background: color-mix(in srgb, currentColor 8%, white); }
-.system-icon-other { color: #595959; background: #f5f5f5; }
+.system-icon-linux { background: color-mix(in srgb, currentColor 7%, transparent); font-size: 2.8rem; }
+.system-icon-other { color: #64748b; }
 .system-name {
   display: -webkit-box;
-  height: 2lh;
-  font-size: 1.15rem;
+  min-height: 1.6em;
+  font-size: 1.28rem;
+  font-weight: 700;
+  color: #16273f;
+  line-height: 1.35;
   overflow-wrap: anywhere;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 1;
 }
 .system-tags { max-width: 100%; justify-content: center; }
 .system-tags :deep(.ant-space-item:last-child) { min-width: 0; }
-.system-tags :deep(.ant-tag) { display: block; margin-inline-end: 0; overflow: hidden; text-overflow: ellipsis; }
-.system-actions { display: grid; gap: 0.5rem; width: 100%; margin-top: 0.25rem; }
-.system-start { min-height: 2.75rem; font-weight: 600; }
+.system-tags :deep(.ant-tag) {
+  display: block;
+  margin-inline-end: 0;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 0.78rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.system-actions { position: relative; display: grid; gap: 0.5rem; width: 100%; margin-top: 0.35rem; }
+.system-start { min-height: 2.5rem; border-radius: 9px; font-weight: 600; box-shadow: none; }
 .system-status { color: var(--muted); font-size: 0.85rem; overflow-wrap: anywhere; }
 .menu-reason { display: block; color: #595959; white-space: normal; overflow-wrap: anywhere; }
 </style>
