@@ -57,11 +57,16 @@ func windowsDeploymentVerifier(ctx context.Context, session *portableSession) wi
 func withWindowsOperation(ctx context.Context, use func(systemcatalog.Catalog, profile, windowsDeploymentCheck) error) error {
 	if standaloneInstancePool() {
 		return withStandaloneCatalog(ctx, true, nil, func(catalog systemcatalog.Catalog, pool disklayout.InstalledPool) error {
-			return withStandaloneWindows(ctx, pool, false, func(boot standaloneWindows) error {
-				if _, err := reconcileConsumedWindowsReturn(ctx, catalog, ""); err != nil {
-					return err
-				}
-				return use(catalog, boot.registered, boot.verify)
+			if _, err := reconcileConsumedWindowsReturn(ctx, catalog, ""); err != nil {
+				return err
+			}
+			open := func(callback func(profile, windowsDeploymentCheck) error) error {
+				return withStandaloneWindows(ctx, pool, false, func(boot standaloneWindows) error {
+					return callback(boot.registered, boot.verify)
+				})
+			}
+			return withReleasedWindowsVerifier(open, func(registered profile, verify windowsDeploymentCheck) error {
+				return use(catalog, registered, verify)
 			})
 		})
 	}
