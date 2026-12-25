@@ -149,13 +149,6 @@ onBeforeUnmount(() => window.removeEventListener("keydown", handleSelectorKey));
 <template>
   <header class="selector-topbar">
     <div class="selector-brand">
-      <span class="selector-logo" aria-hidden="true">
-        <svg viewBox="0 0 48 44" width="44" height="40" fill="none">
-          <path d="M24 3 43 13.8v15.8L24 40 5 29.6V13.8L24 3Z" fill="#2493ff" />
-          <path d="M5 13.8 24 24.4 43 13.8" stroke="#fff" stroke-opacity=".55" stroke-width="2.4" />
-          <path d="M14 16.5h20l-4-5h-12l-4 5Zm-2 5 12 6.8 12-6.8" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
-      </span>
       <div class="selector-brand-copy">
         <strong>云桌面系统</strong>
         <span>CloudOS 启动选单</span>
@@ -318,7 +311,6 @@ h1, h2, p { margin: 0; }
   padding: 4px 2px 18px;
 }
 .selector-brand { display: flex; align-items: center; gap: 12px; }
-.selector-logo { display: grid; place-items: center; filter: drop-shadow(0 4px 10px rgba(29, 140, 248, 0.22)); }
 .selector-brand-copy { display: grid; gap: 2px; }
 .selector-brand-copy strong { font-size: 1.4rem; font-weight: 700; letter-spacing: 0.02em; color: #152238; }
 .selector-brand-copy span { color: #7b8ba1; font-size: 0.78rem; letter-spacing: 0.08em; }
@@ -386,27 +378,27 @@ h1, h2, p { margin: 0; }
   gap: 12px;
   width: max-content;
   max-width: calc(100vw - 32px);
-  padding: 14px 32px 12px;
-  border-radius: 28px;
+  padding: 10px 24px 9px;
+  border-radius: 22px;
   background: rgba(236, 245, 255, 0.78);
   box-shadow: 0 8px 30px rgba(29, 120, 235, 0.08);
   backdrop-filter: blur(12px);
 }
 .selector-power-error { width: min(100%, 560px); border-radius: 10px; text-align: left; }
-.selector-dock { display: flex; align-items: center; justify-content: center; gap: clamp(16px, 3.5vw, 34px); }
-.selector-dock-item { display: grid; justify-items: center; gap: 9px; color: #24324a; font-size: 0.88rem; font-weight: 500; }
+.selector-dock { display: flex; align-items: center; justify-content: center; gap: clamp(14px, 2.6vw, 26px); }
+.selector-dock-item { display: grid; justify-items: center; gap: 6px; color: #24324a; font-size: 0.8rem; font-weight: 500; }
 .selector-dock-button {
   display: grid;
   place-items: center;
-  width: 62px;
-  height: 62px;
+  width: 46px;
+  height: 46px;
   padding: 0;
   border: 0;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.92);
   box-shadow: 0 6px 20px rgba(37, 99, 235, 0.1);
   color: #25344d;
-  font-size: 1.5rem;
+  font-size: 1.15rem;
   cursor: pointer;
   transition: transform 0.15s, box-shadow 0.15s, background 0.15s;
 }
@@ -415,7 +407,7 @@ h1, h2, p { margin: 0; }
 .selector-dock-button:disabled { color: rgba(37, 52, 77, 0.28); cursor: not-allowed; box-shadow: none; }
 .selector-dock-button.is-primary:disabled { background: rgba(22, 119, 255, 0.28); color: rgba(255, 255, 255, 0.8); }
 .selector-dock-button:focus-visible { outline: 3px solid rgba(22, 119, 255, 0.4); outline-offset: 3px; }
-.selector-dock-divider { width: 1px; height: 42px; background: rgba(100, 116, 139, 0.2); }
+.selector-dock-divider { width: 1px; height: 32px; background: rgba(100, 116, 139, 0.2); }
 .selector-empty-panel { display: grid; justify-items: start; gap: 14px; padding: 32px 0; color: #334155; }
 .selector-power-copy { margin: 0; color: #334155; line-height: 1.7; }
 .selector-power-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
@@ -430,8 +422,8 @@ h1, h2, p { margin: 0; }
   .selector-section-head { flex-wrap: wrap; gap: 8px 12px; }
   .selector-subtitle { display: none; }
   .selector-count { font-size: 0.85rem; }
-  .selector-dock { gap: 14px; }
+  .selector-dock { gap: 12px; }
   .selector-dock-divider { display: none; }
-  .selector-dock-button { width: 52px; height: 52px; font-size: 1.25rem; }
+  .selector-dock-button { width: 42px; height: 42px; font-size: 1.05rem; }
 }
 </style>
