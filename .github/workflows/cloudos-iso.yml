@@ -1,0 +1,150 @@
+name: CloudOS Live ISO
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/cloudos-iso.yml"
+      - "cloudos/**"
+      - "cloudos-client/**"
+      - "guestool/**"
+      - "shared/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudos-iso-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOWORK: "off"
+
+jobs:
+  iso:
+    name: Build cloudos-live-amd64.iso
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      # 必须在 setup-go / setup-node 之前：会清掉 toolcache 里的预装运行时
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /usr/local/share/boost \
+            /usr/local/share/chromium \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/powershell \
+            /usr/share/swift \
+            /usr/lib/jvm || true
+          sudo docker image prune -a -f || true
+          sudo apt-get clean
+          df -h /
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.x"
+          cache: true
+          cache-dependency-path: "**/go.sum"
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: cloudos-client/package-lock.json
+
+      - name: Build cloudos-client on Linux (out/ + electron runtime)
+        working-directory: cloudos-client
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+          test -x node_modules/electron/dist/electron
+          node_modules/electron/dist/electron --version || true
+          ls -l out/main/index.js out/preload/index.js out/renderer/index.html
+
+      - name: Install Zig 0.15.2
+        run: |
+          set -euo pipefail
+          url=https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz
+          curl -fsSL "$url" -o "$RUNNER_TEMP/zig.tar.xz"
+          echo "02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/zig"
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig" --strip-components=1
+          "$RUNNER_TEMP/zig/zig" version
+
+      - name: Build ISO in Debian bookworm container
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/ci-iso.sh" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y live-build xorriso squashfs-tools rsync git ca-certificates python3 curl
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          # stage-datamount.go 以 GOPROXY=off 构建 guestool 的 Windows 助手，先把模块缓存拉好
+          (cd "$GITHUB_WORKSPACE/guestool" && go mod download)
+          export LB_MIRROR_BOOTSTRAP=http://deb.debian.org/debian/
+          export LB_MIRROR_CHROOT=http://deb.debian.org/debian/
+          export LB_MIRROR_BINARY=http://deb.debian.org/debian/
+          export LB_MIRROR_SECURITY=http://deb.debian.org/debian-security/
+          bash "$GITHUB_WORKSPACE/cloudos/builder/build-live-iso.sh"
+          EOF
+          chmod +x "$RUNNER_TEMP/ci-iso.sh"
+          goroot="$(go env GOROOT)"
+          echo "GOROOT=$goroot"
+          docker run --rm --privileged \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
+            -v "$goroot:/usr/local/go:ro" \
+            -v "$RUNNER_TEMP/zig:/opt/zig:ro" \
+            -v "$RUNNER_TEMP/ci-iso.sh:/ci-iso.sh:ro" \
+            -w "$GITHUB_WORKSPACE" \
+            -e GITHUB_WORKSPACE \
+            -e GOROOT=/usr/local/go \
+            -e GOTOOLCHAIN=local \
+            -e GOPATH=/root/go \
+            -e GOMODCACHE=/root/go/pkg/mod \
+            -e GOCACHE=/root/.cache/go-build \
+            -e GOWORK=off \
+            -e GOFLAGS= \
+            -e PATH=/usr/local/go/bin:/opt/zig:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            debian:bookworm bash /ci-iso.sh
+
+      - name: Verify ISO
+        run: |
+          set -euo pipefail
+          iso=cloudos/output/cloudos-live-amd64.iso
+          ls -lh "$iso"
+          sha256sum "$iso" | tee "$iso.sha256"
+          file "$iso"
+          du -sh cloudos/build/live-build || true
+          df -h /
+          {
+            echo "### cloudos-live-amd64.iso"
+            echo ""
+            echo '```'
+            ls -lh "$iso"
+            cat "$iso.sha256"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload ISO artifact
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudos-live-amd64
+          path: |
+            cloudos/output/cloudos-live-amd64.iso
+            cloudos/output/cloudos-live-amd64.iso.sha256
+          compression-level: 0
+          retention-days: 3
