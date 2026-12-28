@@ -124,6 +124,7 @@ jobs:
         run: |
           set -euo pipefail
           iso=cloudos/output/cloudos-live-amd64.iso
+          sudo chown -R "$(id -u):$(id -g)" cloudos/output
           ls -lh "$iso"
           sha256sum "$iso" | tee "$iso.sha256"
           file "$iso"
